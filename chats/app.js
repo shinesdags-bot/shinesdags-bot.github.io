@@ -1,0 +1,609 @@
+/* Neska Chats v1 */
+(() => {
+'use strict';
+const SB_URL = 'https://pxpllllascqigmbyhpmq.supabase.co';
+const SB_KEY = 'sb_publishable_T-k5ESUJ2O4i0GjAvHPNZQ_BqellNPc';
+const BUCKET = 'chats';
+const sb = supabase.createClient(SB_URL, SB_KEY, { auth: { storageKey: 'neskachats.auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }, realtime: { params: { eventsPerSecond: 20 } } });
+window.NC = { sb };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
+const ICON = {
+  tick1: '<svg viewBox="0 0 17 12"><path d="M3 6.5l3 3L13 2.5"/></svg>',
+  tick2: '<svg viewBox="0 0 17 12"><path d="M1 6.5l3 3L11 2.5M7.5 8.5l1 1L15.5 2.5"/></svg>',
+  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 2"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>',
+  cam: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="3"/><circle cx="12" cy="12.5" r="3.5"/></svg>',
+  mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
+  check: '<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:#3b1230;stroke-width:3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
+};
+const NAME_COLORS = ['#f0b9a0', '#e79bb4', '#d7b4f0', '#9fd4c4', '#f3d38a', '#a9c6f5', '#f5a3a3', '#c8e29a'];
+
+const S = {
+  me: null, profile: null,
+  chats: new Map(),       // id -> {id,is_group,title,avatar_path,last_message_at, members:Map(uid->member row), last:msg, unread}
+  profiles: new Map(),    // uid -> profile
+  msgs: new Map(),        // chatId -> array of messages (ascending)
+  full: new Set(),        // chatIds with all history loaded
+  open: null,             // open chat id
+  online: new Set(),
+  typing: new Map(),      // chatId -> Map(uid -> ts)
+  urls: new Map(),        // path -> {url, exp}
+  localUrls: new Map(),   // msg id -> blob url (own uploads)
+  pending: new Map(),     // msg id -> 'sending'|'failed'
+  chosen: new Map(),      // group builder
+  ch: null, pres: null, typ: null
+};
+
+/* ---------- small helpers ---------- */
+function toast(t, ms = 2600) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, ms); }
+function show(id) { for (const s of document.querySelectorAll('.screen')) s.classList.toggle('show', s.id === id); }
+function initials(n) { n = (n || '?').trim(); let p = n.split(/\s+/); const w = p.filter(x => /^\p{L}/u.test(x)); if (w.length) p = w; return ((p[0]?.[0] || '') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase() || '?'; }
+function nameOf(uid) { if (uid === S.me?.id) return 'You'; const p = S.profiles.get(uid); return p?.display_name || p?.email?.split('@')[0] || 'Someone'; }
+function colorOf(uid) { let h = 0; for (const c of uid || '') h = (h * 31 + c.charCodeAt(0)) >>> 0; return NAME_COLORS[h % NAME_COLORS.length]; }
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+function hm(d) { return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+function dayLabel(d) { const n = new Date(); const y = new Date(n); y.setDate(n.getDate() - 1); if (sameDay(d, n)) return 'Today'; if (sameDay(d, y)) return 'Yesterday'; const diff = (n - d) / 864e5; if (diff < 6) return d.toLocaleDateString([], { weekday: 'long' }); return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' }); }
+function listTime(d) { const n = new Date(); if (sameDay(d, n)) return hm(d); const l = dayLabel(d); return l; }
+function lastSeenText(uid) {
+  if (S.online.has(uid)) return 'online';
+  const p = S.profiles.get(uid); if (!p?.last_seen) return '';
+  const d = new Date(p.last_seen); const l = dayLabel(d);
+  return 'last seen ' + (l === 'Today' ? 'today' : l === 'Yesterday' ? 'yesterday' : l) + ' at ' + hm(d);
+}
+function fmtDur(ms) { const s = Math.max(0, Math.round((ms || 0) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+function errMsg(e) { const m = e?.message || String(e || 'Something went wrong'); if (/invalid login/i.test(m)) return 'Wrong email or password.'; if (/already registered|already exists/i.test(m)) return 'That email already has an account. Sign in instead.'; if (/fetch|network/i.test(m)) return "Can't reach the server. Check your connection."; return m.charAt(0).toUpperCase() + m.slice(1); }
+
+function avatarHTML(el, { uid, chat, cls = '' } = {}) {
+  let label = '?', path = null, grp = false, on = false;
+  if (chat) {
+    if (chat.is_group) { label = initials(chat.title); path = chat.avatar_path; grp = true; }
+    else { const o = otherOf(chat); label = initials(nameOf(o)); path = S.profiles.get(o)?.avatar_path; on = S.online.has(o); }
+  } else if (uid) { const p = S.profiles.get(uid) || (uid === S.me?.id ? S.profile : null); label = initials(p?.display_name || p?.email); path = p?.avatar_path; on = uid !== S.me?.id && S.online.has(uid); }
+  el.className = 'av ' + cls + (grp ? ' grp' : '');
+  el.style.backgroundImage = ''; el.innerHTML = path ? '' : esc(label);
+  if (path) signed(path).then(u => { if (u) el.style.backgroundImage = `url("${u}")`; else el.textContent = label; });
+  if (on) el.insertAdjacentHTML('beforeend', '<i class="on"></i>');
+  return el;
+}
+function avSpan(opts, cls = '') { const s = document.createElement('span'); return avatarHTML(s, { ...opts, cls }); }
+
+/* signed URLs, cached */
+async function signed(path) {
+  const c = S.urls.get(path); if (c && c.exp > Date.now()) return c.url;
+  if (c?.p) return c.p;
+  const p = sb.storage.from(BUCKET).createSignedUrl(path, 3600 * 6).then(({ data, error }) => {
+    if (error || !data) { S.urls.delete(path); return null; }
+    S.urls.set(path, { url: data.signedUrl, exp: Date.now() + 3600 * 5 * 1000 }); return data.signedUrl;
+  });
+  S.urls.set(path, { p, exp: 0 }); return p;
+}
+
+/* ---------- viewport (iOS keyboard) ---------- */
+function fitVH() { const h = window.visualViewport ? window.visualViewport.height : window.innerHeight; document.documentElement.style.setProperty('--vh', h + 'px'); if (window.visualViewport) window.scrollTo(0, 0); }
+if (window.visualViewport) { visualViewport.addEventListener('resize', () => { const nearBottom = isNearBottom(); fitVH(); if (nearBottom) scrollBottom(); }); visualViewport.addEventListener('scroll', fitVH); }
+window.addEventListener('resize', fitVH); fitVH();
+
+/* ---------- auth ---------- */
+let creating = false;
+function setAuthMode(c) { creating = c; $('nameField').hidden = !c; $('authBtn').textContent = c ? 'Create account' : 'Sign in'; $('authSwitch').textContent = c ? 'Have an account? Sign in' : 'New here? Create an account'; $('authPass').autocomplete = c ? 'new-password' : 'current-password'; $('authErr').textContent = ''; }
+$('authSwitch').onclick = () => setAuthMode(!creating);
+$('authForm').onsubmit = async e => {
+  e.preventDefault(); const btn = $('authBtn'); btn.disabled = true; $('authErr').textContent = '';
+  const email = $('authEmail').value.trim().toLowerCase(), password = $('authPass').value;
+  try {
+    if (creating) {
+      const name = $('authName').value.trim();
+      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name } } });
+      if (error) throw error;
+      if (!data.session) { const r = await sb.auth.signInWithPassword({ email, password }); if (r.error) throw new Error('Account created. Check your email to confirm it, then sign in.'); }
+      if (name) S.pendingName = name;
+    } else {
+      const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw error;
+    }
+  } catch (err) { $('authErr').textContent = errMsg(err); }
+  btn.disabled = false;
+};
+
+let booted = false;
+sb.auth.onAuthStateChange((ev, session) => {
+  if (ev === 'TOKEN_REFRESHED' && session) { sb.realtime.setAuth(session.access_token); return; }
+  if (session?.user) { if (!booted || S.me?.id !== session.user.id) { booted = true; S.me = session.user; setTimeout(start, 0); } }
+  else if (ev === 'SIGNED_OUT' || ev === 'INITIAL_SESSION') { booted = false; stop(); S.me = null; setAuthMode(false); show('auth'); }
+});
+
+async function start() {
+  show('splash');
+  try {
+    let { data: prof } = await sb.from('nc_profiles').select('*').eq('id', S.me.id).maybeSingle();
+    if (!prof) { await sb.from('nc_profiles').insert({ id: S.me.id, email: S.me.email.toLowerCase(), display_name: S.pendingName || S.me.email.split('@')[0] }); ({ data: prof } = await sb.from('nc_profiles').select('*').eq('id', S.me.id).maybeSingle()); }
+    else if (S.pendingName && prof.display_name !== S.pendingName) { await sb.from('nc_profiles').update({ display_name: S.pendingName }).eq('id', S.me.id); prof.display_name = S.pendingName; }
+    S.pendingName = null; S.profile = prof; S.profiles.set(prof.id, prof);
+    avatarHTML($('meAv'), { uid: S.me.id, cls: 'sm' });
+    await loadChats();
+    subscribe();
+    sb.rpc('nc_mark_delivered').then(() => {});
+    touch();
+    show('list');
+    const want = location.hash.match(/^#c=([0-9a-f-]{36})/); if (want && S.chats.has(want[1])) openChat(want[1], true);
+  } catch (e) { console.error(e); toast(errMsg(e)); show('list'); }
+}
+function stop() { try { S.ch && sb.removeChannel(S.ch); S.pres && sb.removeChannel(S.pres); S.typ && sb.removeChannel(S.typ); } catch {} S.ch = S.pres = S.typ = null; S.chats.clear(); S.msgs.clear(); S.full.clear(); S.profiles.clear(); S.open = null; S.online.clear(); }
+
+/* ---------- data ---------- */
+async function loadChats() {
+  const { data: mine, error } = await sb.from('nc_members').select('chat_id').eq('user_id', S.me.id);
+  if (error) throw error;
+  const ids = (mine || []).map(r => r.chat_id);
+  S.chats.clear();
+  if (ids.length) {
+    const [{ data: chats }, { data: members }] = await Promise.all([
+      sb.from('nc_chats').select('*').in('id', ids),
+      sb.from('nc_members').select('*').in('chat_id', ids)
+    ]);
+    for (const c of chats || []) S.chats.set(c.id, { ...c, members: new Map(), last: null, unread: 0 });
+    for (const m of members || []) S.chats.get(m.chat_id)?.members.set(m.user_id, m);
+    await loadProfiles([...new Set((members || []).map(m => m.user_id))]);
+    await Promise.all([...S.chats.values()].map(loadPreview));
+  }
+  renderList();
+}
+async function loadProfiles(ids) {
+  ids = ids.filter(Boolean); if (!ids.length) return;
+  const { data } = await sb.from('nc_profiles').select('id,email,display_name,avatar_path,about,last_seen').in('id', ids);
+  for (const p of data || []) S.profiles.set(p.id, p);
+}
+async function loadPreview(c) {
+  const mine = c.members.get(S.me.id);
+  const [{ data: last }, { count }] = await Promise.all([
+    sb.from('nc_messages').select('*').eq('chat_id', c.id).order('created_at', { ascending: false }).limit(1),
+    sb.from('nc_messages').select('id', { count: 'exact', head: true }).eq('chat_id', c.id).neq('sender_id', S.me.id).neq('kind', 'system').gt('created_at', mine?.last_read_at || '1970-01-01')
+  ]);
+  c.last = last?.[0] || null; c.unread = count || 0;
+}
+function otherOf(c) { for (const uid of c.members.keys()) if (uid !== S.me.id) return uid; return S.me.id; }
+function chatTitle(c) { return c.is_group ? (c.title || 'Group') : nameOf(otherOf(c)); }
+
+/* ticks for my message */
+function tickState(m) {
+  if (S.pending.has(m.id)) return S.pending.get(m.id) === 'failed' ? 'failed' : 'pending';
+  const c = S.chats.get(m.chat_id); if (!c) return 'sent';
+  const t = new Date(m.created_at).getTime(); let read = true, deliv = true, others = 0;
+  for (const [uid, mem] of c.members) { if (uid === S.me.id) continue; others++; if (!(new Date(mem.last_read_at).getTime() >= t)) read = false; if (!(new Date(mem.last_delivered_at).getTime() >= t)) deliv = false; }
+  if (!others) return 'sent';
+  return read ? 'read' : deliv ? 'delivered' : 'sent';
+}
+function tickHTML(m) {
+  const s = tickState(m);
+  if (s === 'pending') return `<span class="tick pend" data-t="pending">${ICON.clock}</span>`;
+  if (s === 'failed') return `<span class="tick" data-t="failed" style="color:#ff9c9c">!</span>`;
+  return `<span class="tick ${s === 'read' ? 'read' : ''}" data-t="${s}">${s === 'sent' ? ICON.tick1 : ICON.tick2}</span>`;
+}
+
+/* ---------- list ---------- */
+function previewText(m, c) {
+  if (!m) return c.is_group ? 'Group created' : 'Say hi 👋';
+  const who = c.is_group && m.kind !== 'system' ? (m.sender_id === S.me.id ? 'You: ' : nameOf(m.sender_id) + ': ') : '';
+  if (m.kind === 'system') return esc(nameOf(m.sender_id) + ' ' + (m.body || ''));
+  const tk = m.sender_id === S.me.id && !c.is_group ? tickHTML(m) : '';
+  if (m.kind === 'image') return tk + esc(who) + ICON.cam + ' Photo';
+  if (m.kind === 'voice') return tk + esc(who) + ICON.mic + ' Voice note ' + fmtDur(m.duration_ms);
+  return tk + esc(who + (m.body || ''));
+}
+function renderList() {
+  const q = $('listSearch').value.trim().toLowerCase();
+  const arr = [...S.chats.values()].sort((a, b) => new Date(b.last?.created_at || b.last_message_at) - new Date(a.last?.created_at || a.last_message_at));
+  const box = $('chatList'); box.innerHTML = '';
+  let n = 0, totalUnread = 0;
+  for (const c of arr) {
+    totalUnread += c.unread;
+    const title = chatTitle(c); if (q && !title.toLowerCase().includes(q)) continue; n++;
+    const b = document.createElement('button'); b.className = 'ci' + (c.unread ? ' unread' : ''); b.dataset.id = c.id;
+    const typing = typingText(c.id);
+    b.appendChild(avSpan({ chat: c }));
+    b.insertAdjacentHTML('beforeend', `<div class="mid"><div class="top"><span class="name">${esc(title)}</span><span class="time">${c.last ? listTime(new Date(c.last.created_at)) : ''}</span></div><div class="bot"><span class="prev">${typing ? `<span style="color:var(--gold)">${esc(typing)}</span>` : previewText(c.last, c)}</span>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</div></div>`);
+    b.onclick = () => openChat(c.id);
+    box.appendChild(b);
+  }
+  $('emptyList').hidden = S.chats.size > 0;
+  document.title = totalUnread ? `(${totalUnread}) Neska Chats` : 'Neska Chats';
+  $('backUnread').textContent = (() => { let u = 0; for (const c of S.chats.values()) if (c.id !== S.open) u += c.unread; return u ? u : ''; })();
+}
+$('listSearch').oninput = renderList;
+
+/* ---------- chat view ---------- */
+async function openChat(id, fromHash) {
+  const c = S.chats.get(id); if (!c) return;
+  S.open = id; if (!fromHash) history.pushState({ c: id }, '', '#c=' + id);
+  $('msgsInner').innerHTML = ''; renderHeader(); show('chat');
+  if (!S.msgs.has(id)) await loadMessages(id);
+  renderMessages(true);
+  markRead();
+  if (!matchMedia('(pointer:coarse)').matches) $('msgInput').focus();
+}
+function closeChat() { S.open = null; stopRecording(true); show('list'); renderList(); }
+$('backBtn').onclick = () => { if (location.hash.startsWith('#c=')) history.back(); else closeChat(); };
+window.addEventListener('popstate', () => { const m = location.hash.match(/^#c=([0-9a-f-]{36})/); if (m) { if (S.open !== m[1]) openChat(m[1], true); } else if (S.open) closeChat(); });
+
+function renderHeader() {
+  const c = S.chats.get(S.open); if (!c) return;
+  avatarHTML($('peerAv'), { chat: c, cls: 'sm' });
+  $('peerName').textContent = chatTitle(c);
+  const st = $('peerStatus'); const typing = typingText(c.id);
+  if (typing) { st.textContent = typing; st.className = 'typing'; }
+  else if (c.is_group) { st.className = ''; st.textContent = [...c.members.keys()].map(u => u === S.me.id ? 'You' : nameOf(u)).join(', '); }
+  else { st.className = ''; st.textContent = lastSeenText(otherOf(c)); }
+}
+
+async function loadMessages(id, before) {
+  let q = sb.from('nc_messages').select('*').eq('chat_id', id).order('created_at', { ascending: false }).limit(50);
+  if (before) q = q.lt('created_at', before);
+  const { data, error } = await q; if (error) { toast(errMsg(error)); return; }
+  const rows = (data || []).reverse();
+  if ((data || []).length < 50) S.full.add(id);
+  const cur = S.msgs.get(id) || [];
+  const seen = new Set(cur.map(m => m.id));
+  S.msgs.set(id, [...rows.filter(m => !seen.has(m.id)), ...cur]);
+}
+
+function msgNode(m, prev) {
+  const c = S.chats.get(m.chat_id); const d = new Date(m.created_at);
+  const frag = document.createDocumentFragment();
+  if (!prev || !sameDay(new Date(prev.created_at), d)) { const dd = document.createElement('div'); dd.className = 'day'; dd.textContent = dayLabel(d); frag.appendChild(dd); prev = null; }
+  if (m.kind === 'system') { const s = document.createElement('div'); s.className = 'sys'; s.textContent = nameOf(m.sender_id) + ' ' + (m.body || ''); frag.appendChild(s); return frag; }
+  const mine = m.sender_id === S.me.id;
+  const cont = prev && prev.kind !== 'system' && prev.sender_id === m.sender_id && (d - new Date(prev.created_at)) < 5 * 60e3;
+  const el = document.createElement('div'); el.className = `m ${mine ? 'me' : 'them'}${cont ? ' cont' : ' gap'}${m.kind === 'image' ? ' img' : ''}`; el.dataset.id = m.id;
+  const who = c?.is_group && !mine && !cont ? `<div class="who" style="color:${colorOf(m.sender_id)}">${esc(nameOf(m.sender_id))}</div>` : '';
+  const meta = `<span class="meta">${hm(d)}${mine ? tickHTML(m) : ''}</span>`;
+  if (m.kind === 'image') {
+    const ratio = m.width && m.height ? `aspect-ratio:${m.width}/${m.height};` : '';
+    el.innerHTML = `${who}<img alt="Photo" style="${ratio}">${meta}`;
+    const img = el.querySelector('img');
+    const local = S.localUrls.get(m.id);
+    if (local) img.src = local; else if (m.media_path) signed(m.media_path).then(u => { if (u) img.src = u; });
+    img.onclick = () => { $('viewerImg').src = img.src; $('viewer').hidden = false; };
+  } else if (m.kind === 'voice') {
+    el.innerHTML = `${who}<div class="voice"><button class="pp" aria-label="Play">${ICON.play}</button><div class="trk">${bars(m.id)}</div><span class="dur">${fmtDur(m.duration_ms)}</span></div>${meta}`;
+    wireVoice(el, m);
+  } else {
+    el.innerHTML = `${who}<span class="txt">${linkify(esc(m.body || ''))}</span>${meta}`;
+  }
+  frag.appendChild(el); return frag;
+}
+function linkify(s) { return s.replace(/\bhttps?:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener" style="color:var(--gold)">${u}</a>`); }
+function bars(seed) { let h = 0; for (const ch of seed) h = (h * 33 + ch.charCodeAt(0)) >>> 0; let s = ''; for (let i = 0; i < 28; i++) { h = (h * 1103515245 + 12345) >>> 0; s += `<i style="height:${6 + (h % 18)}px"></i>`; } return s; }
+
+function renderMessages(toBottom) {
+  const id = S.open; const arr = S.msgs.get(id) || []; const box = $('msgsInner');
+  const sc = $('msgs'); const prevH = sc.scrollHeight, prevTop = sc.scrollTop, near = isNearBottom();
+  box.innerHTML = '';
+  if (!S.full.has(id) && arr.length) { const b = document.createElement('button'); b.className = 'more'; b.textContent = 'Load earlier messages'; b.onclick = loadEarlier; box.appendChild(b); }
+  let prev = null; for (const m of arr) { box.appendChild(msgNode(m, prev)); prev = m; }
+  if (toBottom || near) scrollBottom(); else sc.scrollTop = prevTop + (sc.scrollHeight - prevH) * 0;
+}
+async function loadEarlier() {
+  const id = S.open; const arr = S.msgs.get(id) || []; if (!arr.length) return;
+  const sc = $('msgs'); const h = sc.scrollHeight;
+  await loadMessages(id, arr[0].created_at); renderMessages(false);
+  sc.scrollTop = sc.scrollHeight - h;
+}
+function appendMessage(m) {
+  const arr = S.msgs.get(m.chat_id); if (!arr) return;
+  if (arr.some(x => x.id === m.id)) return;
+  arr.push(m);
+  if (S.open === m.chat_id) { const near = isNearBottom() || m.sender_id === S.me.id; $('msgsInner').appendChild(msgNode(m, arr[arr.length - 2])); if (near) scrollBottom(); else $('toBottom').hidden = false; }
+}
+function refreshTicks(chatId) {
+  if (S.open !== chatId) return;
+  for (const el of document.querySelectorAll('#msgsInner .m.me')) {
+    const m = (S.msgs.get(chatId) || []).find(x => x.id === el.dataset.id); if (!m) continue;
+    const t = el.querySelector('.tick'); const want = tickState(m);
+    if (t && t.dataset.t !== want) t.outerHTML = tickHTML(m);
+  }
+}
+function isNearBottom() { const s = $('msgs'); return s.scrollHeight - s.scrollTop - s.clientHeight < 120; }
+function scrollBottom() { const s = $('msgs'); requestAnimationFrame(() => { s.scrollTop = s.scrollHeight; $('toBottom').hidden = true; }); }
+$('msgs').addEventListener('scroll', () => { if (isNearBottom()) $('toBottom').hidden = true; });
+$('toBottom').onclick = scrollBottom;
+$('viewer').onclick = () => { $('viewer').hidden = true; $('viewerImg').src = ''; };
+
+let readT = 0;
+function markRead() {
+  const c = S.chats.get(S.open); if (!c || document.hidden) return;
+  c.unread = 0;
+  clearTimeout(readT); readT = setTimeout(async () => {
+    const { data } = await sb.rpc('nc_mark_read', { p_chat: c.id });
+    const mem = c.members.get(S.me.id); if (mem && data) { mem.last_read_at = data; mem.last_delivered_at = data; }
+  }, 150);
+}
+
+/* ---------- sending ---------- */
+const input = $('msgInput');
+function syncComposer() { const has = input.value.trim().length > 0; $('sendBtn').hidden = !has; $('micBtn').hidden = has; input.style.height = 'auto'; input.style.height = Math.min(130, input.scrollHeight) + 'px'; }
+input.addEventListener('input', () => { syncComposer(); sendTyping(); });
+input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer:coarse)').matches) { e.preventDefault(); sendText(); } });
+$('sendBtn').addEventListener('pointerdown', e => e.preventDefault()); // keep keyboard up on iOS
+$('sendBtn').onclick = sendText;
+
+function localMsg(fields) { return { id: uuid(), chat_id: S.open, sender_id: S.me.id, created_at: new Date().toISOString(), ...fields }; }
+async function insertMsg(m) {
+  S.pending.set(m.id, 'sending'); appendMessage(m);
+  const row = { id: m.id, chat_id: m.chat_id, sender_id: m.sender_id, kind: m.kind, body: m.body ?? null, media_path: m.media_path ?? null, media_mime: m.media_mime ?? null, duration_ms: m.duration_ms ?? null, width: m.width ?? null, height: m.height ?? null };
+  const { data, error } = await sb.from('nc_messages').insert(row).select().single();
+  if (error) { S.pending.set(m.id, 'failed'); refreshTicks(m.chat_id); toast("Couldn't send. " + errMsg(error)); return false; }
+  S.pending.delete(m.id); Object.assign(m, data);
+  const c = S.chats.get(m.chat_id); if (c) { c.last = m; const me = c.members.get(S.me.id); if (me) { me.last_read_at = data.created_at; me.last_delivered_at = data.created_at; } }
+  refreshTicks(m.chat_id); return true;
+}
+async function sendText() {
+  const body = input.value.trim(); if (!body || !S.open) return;
+  input.value = ''; syncComposer(); input.focus();
+  await insertMsg(localMsg({ kind: 'text', body }));
+}
+
+/* photos */
+$('photoBtn').onclick = () => $('photoInput').click();
+$('photoInput').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || !S.open) return;
+  try {
+    const { blob, w, h } = await shrink(f, 1600, 0.82);
+    const m = localMsg({ kind: 'image', width: w, height: h, media_mime: 'image/jpeg' });
+    m.media_path = `${m.chat_id}/${m.id}.jpg`;
+    S.localUrls.set(m.id, URL.createObjectURL(blob));
+    S.pending.set(m.id, 'sending'); appendMessage(m);
+    const up = await sb.storage.from(BUCKET).upload(m.media_path, blob, { contentType: 'image/jpeg', upsert: false });
+    if (up.error) { S.pending.set(m.id, 'failed'); refreshTicks(m.chat_id); toast("Photo didn't upload. " + errMsg(up.error)); return; }
+    const arr = S.msgs.get(m.chat_id); const i = arr.findIndex(x => x.id === m.id); if (i >= 0) arr.splice(i, 1);
+    const el = document.querySelector(`.m[data-id="${m.id}"]`); el?.remove();
+    await insertMsg(m);
+  } catch (err) { toast("Couldn't read that photo."); console.error(err); }
+};
+async function shrink(file, max, q) {
+  let src;
+  try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch { src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+  const W = src.width || src.naturalWidth, H = src.height || src.naturalHeight; const k = Math.min(1, max / Math.max(W, H));
+  const w = Math.round(W * k), h = Math.round(H * k);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(src, 0, 0, w, h);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', q));
+  return { blob, w, h };
+}
+
+/* voice notes */
+let rec = null;
+function pickMime() { const c = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']; for (const t of c) if (window.MediaRecorder?.isTypeSupported?.(t)) return t; return ''; }
+$('micBtn').onclick = startRecording;
+async function startRecording() {
+  if (!S.open || rec) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast("This browser can't record voice notes."); return; }
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { toast('Allow microphone access to send voice notes.'); return; }
+  const mime = pickMime(); const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  const chunks = []; mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec = { mr, stream, chunks, t0: Date.now(), chat: S.open, mime: mr.mimeType || mime || 'audio/webm' };
+  // level meter
+  try { const ac = new (window.AudioContext || window.webkitAudioContext)(); const an = ac.createAnalyser(); an.fftSize = 256; ac.createMediaStreamSource(stream).connect(an); rec.ac = ac; rec.an = an; } catch {}
+  mr.start(250);
+  $('typeRow').hidden = true; $('recRow').hidden = false; $('recWave').innerHTML = '';
+  rec.timer = setInterval(() => {
+    $('recTime').textContent = fmtDur(Date.now() - rec.t0);
+    let lvl = 0.2; if (rec.an) { const a = new Uint8Array(rec.an.fftSize); rec.an.getByteTimeDomainData(a); let s = 0; for (const v of a) s += Math.abs(v - 128); lvl = Math.min(1, s / a.length / 30); }
+    const w = $('recWave'); w.insertAdjacentHTML('beforeend', `<i style="height:${4 + lvl * 20}px"></i>`); while (w.children.length > 60) w.firstChild.remove();
+    if (Date.now() - rec.t0 > 5 * 60e3) sendRecording();
+  }, 120);
+}
+function stopRecording(discard) {
+  if (!rec) return Promise.resolve(null);
+  const r = rec; rec = null; clearInterval(r.timer);
+  $('typeRow').hidden = false; $('recRow').hidden = true; $('recTime').textContent = '0:00';
+  return new Promise(res => {
+    r.mr.onstop = () => { r.stream.getTracks().forEach(t => t.stop()); try { r.ac?.close(); } catch {} res(discard ? null : { blob: new Blob(r.chunks, { type: r.mime.split(';')[0] }), ms: Date.now() - r.t0, chat: r.chat, mime: r.mime.split(';')[0] }); };
+    try { r.mr.state !== 'inactive' ? r.mr.stop() : r.mr.onstop(); } catch { res(null); }
+  });
+}
+$('recCancel').onclick = () => stopRecording(true);
+$('recSend').onclick = sendRecording;
+async function sendRecording() {
+  const v = await stopRecording(false); if (!v || v.ms < 600 || !v.blob.size) { if (v) toast('Hold on a bit longer to record.'); return; }
+  const ext = /mp4|aac|m4a/.test(v.mime) ? 'm4a' : /ogg/.test(v.mime) ? 'ogg' : 'webm';
+  const m = { id: uuid(), chat_id: v.chat, sender_id: S.me.id, created_at: new Date().toISOString(), kind: 'voice', duration_ms: v.ms, media_mime: v.mime };
+  m.media_path = `${m.chat_id}/${m.id}.${ext}`;
+  S.localUrls.set(m.id, URL.createObjectURL(v.blob));
+  S.pending.set(m.id, 'sending'); appendMessage(m);
+  const up = await sb.storage.from(BUCKET).upload(m.media_path, v.blob, { contentType: v.mime, upsert: false });
+  if (up.error) { S.pending.set(m.id, 'failed'); refreshTicks(m.chat_id); toast("Voice note didn't upload. " + errMsg(up.error)); return; }
+  const arr = S.msgs.get(m.chat_id); const i = arr.findIndex(x => x.id === m.id); if (i >= 0) arr.splice(i, 1);
+  document.querySelector(`.m[data-id="${m.id}"]`)?.remove();
+  await insertMsg(m);
+}
+let playing = null;
+function wireVoice(el, m) {
+  const btn = el.querySelector('.pp'), trk = el.querySelector('.trk'), dur = el.querySelector('.dur'), bs = [...trk.children];
+  let audio = null;
+  const paint = () => { if (!audio) return; const d = (audio.duration && isFinite(audio.duration)) ? audio.duration : (m.duration_ms || 1) / 1000; const p = audio.currentTime / d; bs.forEach((b, i) => b.classList.toggle('p', i / bs.length < p)); dur.textContent = fmtDur(audio.currentTime * 1000); };
+  btn.onclick = async () => {
+    if (!audio) {
+      audio = new Audio(); audio.preload = 'auto';
+      audio.src = S.localUrls.get(m.id) || await signed(m.media_path) || '';
+      audio.ontimeupdate = paint;
+      audio.onended = () => { btn.innerHTML = ICON.play; bs.forEach(b => b.classList.remove('p')); dur.textContent = fmtDur(m.duration_ms); playing = null; };
+      audio.onpause = () => { btn.innerHTML = ICON.play; };
+      audio.onplay = () => { btn.innerHTML = ICON.pause; };
+      audio.onerror = () => toast("Couldn't play this voice note on this device.");
+    }
+    if (audio.paused) { if (playing && playing !== audio) playing.pause(); playing = audio; audio.play().catch(() => toast("Couldn't play this voice note.")); }
+    else audio.pause();
+  };
+  trk.onclick = e => { if (!audio || !audio.duration || !isFinite(audio.duration)) return; const r = trk.getBoundingClientRect(); audio.currentTime = (e.clientX - r.left) / r.width * audio.duration; paint(); };
+}
+
+/* ---------- typing ---------- */
+let lastTyping = 0;
+function sendTyping() { if (!S.typ || !S.open || Date.now() - lastTyping < 2500) return; lastTyping = Date.now(); S.typ.send({ type: 'broadcast', event: 'typing', payload: { chat: S.open, uid: S.me.id } }); }
+function typingText(chatId) {
+  const m = S.typing.get(chatId); if (!m) return '';
+  const now = Date.now(); const who = [...m].filter(([, t]) => now - t < 4000).map(([u]) => u); if (!who.length) return '';
+  const c = S.chats.get(chatId); return c?.is_group ? (who.map(nameOf).join(', ') + ' typing…') : 'typing…';
+}
+setInterval(() => { if (S.typing.size) { let changed = false; const now = Date.now(); for (const [cid, m] of S.typing) for (const [u, t] of m) if (now - t > 4000) { m.delete(u); changed = true; } if (changed) { renderList(); if (S.open) renderHeader(); } } }, 1500);
+
+/* ---------- realtime ---------- */
+function subscribe() {
+  S.ch = sb.channel('nc-db-' + S.me.id)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'nc_messages' }, p => onMessage(p.new))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'nc_members' }, p => onMember(p))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'nc_chats' }, p => { const c = S.chats.get(p.new.id); if (c) { Object.assign(c, { title: p.new.title, avatar_path: p.new.avatar_path }); renderList(); if (S.open === c.id) renderHeader(); } })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'nc_profiles' }, p => { if (S.profiles.has(p.new.id)) { S.profiles.set(p.new.id, { ...S.profiles.get(p.new.id), ...p.new }); renderList(); if (S.open) renderHeader(); } })
+    .subscribe(st => { if (st === 'SUBSCRIBED' && S.resync) { S.resync = false; resync(); } if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') S.resync = true; });
+  S.pres = sb.channel('nc-online', { config: { presence: { key: S.me.id } } })
+    .on('presence', { event: 'sync' }, () => { S.online = new Set(Object.keys(S.pres.presenceState())); S.online.delete(S.me.id); renderList(); if (S.open) renderHeader(); })
+    .subscribe(async st => { if (st === 'SUBSCRIBED' && !document.hidden) await S.pres.track({ at: Date.now() }); });
+  S.typ = sb.channel('nc-typing', { config: { broadcast: { self: false } } })
+    .on('broadcast', { event: 'typing' }, ({ payload }) => { if (!payload || !S.chats.has(payload.chat) || payload.uid === S.me.id) return; if (!S.typing.has(payload.chat)) S.typing.set(payload.chat, new Map()); S.typing.get(payload.chat).set(payload.uid, Date.now()); renderList(); if (S.open === payload.chat) renderHeader(); })
+    .subscribe();
+}
+async function onMessage(m) {
+  let c = S.chats.get(m.chat_id);
+  if (!c) { await loadChats(); c = S.chats.get(m.chat_id); if (!c) return; }
+  if (!S.profiles.has(m.sender_id)) await loadProfiles([m.sender_id]);
+  S.pending.delete(m.id);
+  const arr = S.msgs.get(m.chat_id); const existing = arr?.find(x => x.id === m.id);
+  if (existing) { Object.assign(existing, m); refreshTicks(m.chat_id); }
+  else appendMessage(m);
+  if (!c.last || new Date(m.created_at) >= new Date(c.last.created_at)) c.last = m;
+  S.typing.get(m.chat_id)?.delete(m.sender_id);
+  if (m.sender_id !== S.me.id && m.kind !== 'system') {
+    if (S.open === m.chat_id && !document.hidden) markRead();
+    else { c.unread++; sb.rpc('nc_mark_delivered').then(() => {}); ping(); }
+  }
+  renderList(); if (S.open === m.chat_id) renderHeader();
+}
+async function onMember(p) {
+  const row = p.new && Object.keys(p.new).length ? p.new : p.old;
+  if (p.eventType === 'INSERT' && !S.chats.has(row.chat_id)) { await loadChats(); return; }
+  const c = S.chats.get(row.chat_id); if (!c) return;
+  if (p.eventType === 'DELETE') { c.members.delete(row.user_id); }
+  else { if (!c.members.has(row.user_id) && !S.profiles.has(row.user_id)) await loadProfiles([row.user_id]); c.members.set(row.user_id, { ...c.members.get(row.user_id), ...row }); }
+  refreshTicks(c.id); renderList(); if (S.open === c.id) renderHeader();
+}
+async function resync() {
+  await loadChats(); sb.rpc('nc_mark_delivered');
+  if (S.open) { S.msgs.delete(S.open); S.full.delete(S.open); await loadMessages(S.open); renderMessages(true); markRead(); }
+}
+function ping() { try { navigator.vibrate?.(30); } catch {} }
+
+/* presence / last seen */
+async function touch() { if (!S.me) return; const { data } = await sb.rpc('nc_touch'); if (data && S.profile) S.profile.last_seen = data; }
+setInterval(() => { if (S.me && !document.hidden) touch(); }, 60e3);
+document.addEventListener('visibilitychange', async () => {
+  if (!S.me) return;
+  if (document.hidden) { touch(); try { await S.pres?.untrack(); } catch {} stopRecording(true); }
+  else { touch(); try { await S.pres?.track({ at: Date.now() }); } catch {} sb.rpc('nc_mark_delivered'); if (S.open) markRead(); resync(); }
+});
+window.addEventListener('pagehide', () => { if (S.me) touch(); });
+
+/* ---------- new chat / group ---------- */
+function openSheet(id) { $('scrim').hidden = false; $(id).hidden = false; }
+function closeSheets() { $('scrim').hidden = true; for (const s of document.querySelectorAll('.sheet')) s.hidden = true; }
+$('scrim').onclick = closeSheets;
+function contacts() { const set = new Map(); for (const c of S.chats.values()) for (const u of c.members.keys()) if (u !== S.me.id) set.set(u, S.profiles.get(u)); return [...set.entries()].filter(([, p]) => p).sort((a, b) => nameOf(a[0]).localeCompare(nameOf(b[0]))); }
+function personRow(uid, onClick, selectable) {
+  const p = S.profiles.get(uid); const b = document.createElement('button'); b.className = 'ci' + (selectable && S.chosen.has(uid) ? ' sel' : '');
+  b.appendChild(avSpan({ uid }, 'sm'));
+  b.insertAdjacentHTML('beforeend', `<div class="mid"><div class="top"><span class="name">${esc(nameOf(uid))}</span>${selectable ? `<span class="chk">${S.chosen.has(uid) ? ICON.check : ''}</span>` : ''}</div><div class="bot"><span class="prev">${esc(p?.about || p?.email || '')}</span></div></div>`);
+  b.onclick = onClick; return b;
+}
+function openNew(tab = 'dm') {
+  S.chosen.clear(); $('dmEmail').value = ''; $('groupName').value = ''; $('gEmail').value = ''; $('dmErr').textContent = ''; $('gErr').textContent = '';
+  setTab(tab); openSheet('newSheet');
+}
+function setTab(t) { for (const b of document.querySelectorAll('.tab')) b.classList.toggle('on', b.dataset.tab === t); $('paneDm').hidden = t !== 'dm'; $('paneGroup').hidden = t !== 'group'; t === 'dm' ? renderContacts() : renderGroupPick(); }
+for (const b of document.querySelectorAll('.tab')) b.onclick = () => setTab(b.dataset.tab);
+$('newBtn').onclick = () => openNew(); $('emptyNew').onclick = () => openNew();
+function renderContacts() { const box = $('contacts'); box.innerHTML = ''; const cs = contacts(); if (!cs.length) box.innerHTML = '<p class="muted">No one yet. Add a friend by their email.</p>'; for (const [u] of cs) box.appendChild(personRow(u, () => startDm(u))); }
+function renderGroupPick() {
+  const box = $('gContacts'); box.innerHTML = ''; const cs = contacts();
+  const extra = [...S.chosen.keys()].filter(u => !cs.some(([x]) => x === u));
+  for (const u of [...extra, ...cs.map(([x]) => x)]) box.appendChild(personRow(u, () => { S.chosen.has(u) ? S.chosen.delete(u) : S.chosen.set(u, true); renderGroupPick(); }, true));
+  if (!box.children.length) box.innerHTML = '<p class="muted">Add people by email above.</p>';
+  $('gChosen').innerHTML = [...S.chosen.keys()].map(u => `<span class="chip">${esc(nameOf(u))}</span>`).join('');
+}
+async function findByEmail(email) {
+  email = email.trim().toLowerCase(); if (!email) throw new Error('Type an email.');
+  if (email === S.me.email.toLowerCase()) throw new Error("That's you.");
+  const { data, error } = await sb.rpc('nc_find_user', { p_email: email }); if (error) throw error;
+  const p = data?.[0]; if (!p) throw new Error('No Neska account uses that email yet. Ask them to sign up first.');
+  S.profiles.set(p.id, { ...S.profiles.get(p.id), ...p }); return p;
+}
+$('dmForm').onsubmit = async e => { e.preventDefault(); $('dmErr').textContent = ''; try { const p = await findByEmail($('dmEmail').value); await startDm(p.id); } catch (err) { $('dmErr').textContent = errMsg(err); } };
+async function startDm(uid) {
+  const { data: cid, error } = await sb.rpc('nc_start_dm', { p_other: uid }); if (error) { toast(errMsg(error)); return; }
+  if (!S.chats.has(cid)) await loadChats();
+  closeSheets(); openChat(cid);
+}
+$('gAddForm').onsubmit = async e => { e.preventDefault(); $('gErr').textContent = ''; try { const p = await findByEmail($('gEmail').value); S.chosen.set(p.id, true); $('gEmail').value = ''; renderGroupPick(); } catch (err) { $('gErr').textContent = errMsg(err); } };
+$('gCreate').onclick = async () => {
+  $('gErr').textContent = ''; const title = $('groupName').value.trim();
+  if (!title) { $('gErr').textContent = 'Give the group a name.'; return; }
+  if (!S.chosen.size) { $('gErr').textContent = 'Add at least one person.'; return; }
+  $('gCreate').disabled = true;
+  const { data: cid, error } = await sb.rpc('nc_create_group', { p_title: title, p_members: [...S.chosen.keys()] });
+  $('gCreate').disabled = false;
+  if (error) { $('gErr').textContent = errMsg(error); return; }
+  await loadChats(); closeSheets(); openChat(cid);
+};
+
+/* ---------- profile ---------- */
+$('meBtn').onclick = () => { const p = S.profile; $('meName').value = p?.display_name || ''; $('meAbout').value = p?.about || ''; $('meEmail').textContent = S.me.email; avatarHTML($('meAvBig'), { uid: S.me.id, cls: 'xl' }); openSheet('meSheet'); };
+$('meSave').onclick = async () => {
+  const display_name = $('meName').value.trim() || S.me.email.split('@')[0], about = $('meAbout').value.trim();
+  const { error } = await sb.from('nc_profiles').update({ display_name, about }).eq('id', S.me.id);
+  if (error) { toast(errMsg(error)); return; }
+  Object.assign(S.profile, { display_name, about }); closeSheets(); toast('Saved');
+};
+$('avChange').onclick = $('meAvBig').onclick = () => $('avInput').click();
+$('avInput').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const { blob } = await shrink(f, 512, 0.85); const path = `avatars/${S.me.id}/${Date.now()}.jpg`;
+    const up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg' }); if (up.error) throw up.error;
+    const { error } = await sb.from('nc_profiles').update({ avatar_path: path }).eq('id', S.me.id); if (error) throw error;
+    S.profile.avatar_path = path; avatarHTML($('meAvBig'), { uid: S.me.id, cls: 'xl' }); avatarHTML($('meAv'), { uid: S.me.id, cls: 'sm' }); toast('Photo updated');
+  } catch (err) { toast(errMsg(err)); }
+};
+$('signOut').onclick = async () => { closeSheets(); try { await S.pres?.untrack(); } catch {} await touch(); await sb.auth.signOut(); };
+
+/* chat info */
+$('peerBtn').onclick = () => {
+  const c = S.chats.get(S.open); if (!c) return;
+  avatarHTML($('infoAv'), { chat: c, cls: 'xl' }); $('infoName').textContent = chatTitle(c);
+  const body = $('infoBody'); body.innerHTML = '';
+  if (c.is_group) {
+    $('infoSub').textContent = `Group · ${c.members.size} members`;
+    body.insertAdjacentHTML('beforeend', '<h4>Members</h4>');
+    const box = document.createElement('div'); box.className = 'people';
+    for (const u of c.members.keys()) box.appendChild(personRow(u, () => { if (u !== S.me.id) { closeSheets(); startDm(u); } }));
+    body.appendChild(box);
+    const add = document.createElement('form'); add.className = 'inline'; add.innerHTML = '<input type="email" inputmode="email" placeholder="Add member by email" autocomplete="off"><button class="btn sm">Add</button>';
+    add.onsubmit = async e => { e.preventDefault(); try { const p = await findByEmail(add.querySelector('input').value); const { error } = await sb.rpc('nc_add_members', { p_chat: c.id, p_members: [p.id] }); if (error) throw error; c.members.set(p.id, { chat_id: c.id, user_id: p.id, last_read_at: new Date(0).toISOString(), last_delivered_at: new Date(0).toISOString() }); closeSheets(); toast(nameOf(p.id) + ' added'); renderHeader(); } catch (err) { toast(errMsg(err)); } };
+    body.appendChild(add);
+    const leave = document.createElement('button'); leave.className = 'btn full ghost'; leave.style.color = '#ff9c9c'; leave.textContent = 'Leave group';
+    leave.onclick = async () => { if (!confirm('Leave this group?')) return; const { error } = await sb.rpc('nc_leave_group', { p_chat: c.id }); if (error) { toast(errMsg(error)); return; } S.chats.delete(c.id); closeSheets(); history.back(); };
+    body.appendChild(leave);
+  } else {
+    const o = otherOf(c); const p = S.profiles.get(o);
+    $('infoSub').textContent = lastSeenText(o);
+    body.innerHTML = `<div class="field"><span>About</span><div>${esc(p?.about || '')}</div></div><div class="field"><span>Email</span><div>${esc(p?.email || '')}</div></div>`;
+  }
+  openSheet('infoSheet');
+};
+
+/* ---------- boot ---------- */
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+setTimeout(() => { if ($('splash').classList.contains('show') && !S.me) { sb.auth.getSession().then(({ data }) => { if (!data.session) show('auth'); }); } }, 2500);
+syncComposer();
+})();
