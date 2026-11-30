@@ -5,7 +5,7 @@ const SB_URL = 'https://pxpllllascqigmbyhpmq.supabase.co';
 const SB_KEY = 'sb_publishable_T-k5ESUJ2O4i0GjAvHPNZQ_BqellNPc';
 const BUCKET = 'chats';
 const sb = supabase.createClient(SB_URL, SB_KEY, { auth: { storageKey: 'neskachats.auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }, realtime: { params: { eventsPerSecond: 20 } } });
-window.NC = { sb };
+window.NC = { sb };  // test hooks attached below
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -35,6 +35,8 @@ const S = {
   localUrls: new Map(),   // msg id -> blob url (own uploads)
   pending: new Map(),     // msg id -> 'sending'|'failed'
   chosen: new Map(),      // group builder
+  caps: new Map(),        // capsule msg id -> sealed content (only when visible to me)
+  seal: null,             // Date when composer is in capsule mode
   ch: null, pres: null, typ: null
 };
 
@@ -131,7 +133,7 @@ async function start() {
     const want = location.hash.match(/^#c=([0-9a-f-]{36})/); if (want && S.chats.has(want[1])) openChat(want[1], true);
   } catch (e) { console.error(e); toast(errMsg(e)); show('list'); }
 }
-function stop() { try { S.ch && sb.removeChannel(S.ch); S.pres && sb.removeChannel(S.pres); S.typ && sb.removeChannel(S.typ); } catch {} S.ch = S.pres = S.typ = null; S.chats.clear(); S.msgs.clear(); S.full.clear(); S.profiles.clear(); S.open = null; S.online.clear(); }
+function stop() { try { S.ch && sb.removeChannel(S.ch); S.pres && sb.removeChannel(S.pres); S.typ && sb.removeChannel(S.typ); } catch {} S.ch = S.pres = S.typ = null; S.chats.clear(); S.msgs.clear(); S.full.clear(); S.profiles.clear(); S.open = null; S.online.clear(); S.caps.clear(); }
 
 /* ---------- data ---------- */
 async function loadChats() {
@@ -189,6 +191,7 @@ function previewText(m, c) {
   const who = c.is_group && m.kind !== 'system' ? (m.sender_id === S.me.id ? 'You: ' : nameOf(m.sender_id) + ': ') : '';
   if (m.kind === 'system') return esc(nameOf(m.sender_id) + ' ' + (m.body || ''));
   const tk = m.sender_id === S.me.id && !c.is_group ? tickHTML(m) : '';
+  if (m.kind === 'capsule') { const u = new Date(m.unlock_at); return tk + esc(who) + (u <= Date.now() ? '🪙 Capsule opened' : '🪙 Capsule · opens ' + esc(whenLabel(u))); }
   if (m.kind === 'image') return tk + esc(who) + ICON.cam + ' Photo';
   if (m.kind === 'voice') return tk + esc(who) + ICON.mic + ' Voice note ' + fmtDur(m.duration_ms);
   return tk + esc(who + (m.body || ''));
@@ -217,14 +220,14 @@ $('listSearch').oninput = renderList;
 /* ---------- chat view ---------- */
 async function openChat(id, fromHash) {
   const c = S.chats.get(id); if (!c) return;
-  S.open = id; if (!fromHash) history.pushState({ c: id }, '', '#c=' + id);
+  setSeal(null); S.open = id; if (!fromHash) history.pushState({ c: id }, '', '#c=' + id);
   $('msgsInner').innerHTML = ''; renderHeader(); show('chat');
   if (!S.msgs.has(id)) await loadMessages(id);
   renderMessages(true);
   markRead();
   if (!matchMedia('(pointer:coarse)').matches) $('msgInput').focus();
 }
-function closeChat() { S.open = null; stopRecording(true); show('list'); renderList(); }
+function closeChat() { setSeal(null); S.open = null; stopRecording(true); show('list'); renderList(); }
 $('backBtn').onclick = () => { if (location.hash.startsWith('#c=')) history.back(); else closeChat(); };
 window.addEventListener('popstate', () => { const m = location.hash.match(/^#c=([0-9a-f-]{36})/); if (m) { if (S.open !== m[1]) openChat(m[1], true); } else if (S.open) closeChat(); });
 
@@ -247,6 +250,7 @@ async function loadMessages(id, before) {
   const cur = S.msgs.get(id) || [];
   const seen = new Set(cur.map(m => m.id));
   S.msgs.set(id, [...rows.filter(m => !seen.has(m.id)), ...cur]);
+  await loadCaps(rows.filter(m => m.kind === 'capsule' && (m.sender_id === S.me.id || new Date(m.unlock_at) <= Date.now())).map(m => m.id));
 }
 
 function msgNode(m, prev) {
@@ -259,7 +263,13 @@ function msgNode(m, prev) {
   const el = document.createElement('div'); el.className = `m ${mine ? 'me' : 'them'}${cont ? ' cont' : ' gap'}${m.kind === 'image' ? ' img' : ''}`; el.dataset.id = m.id;
   const who = c?.is_group && !mine && !cont ? `<div class="who" style="color:${colorOf(m.sender_id)}">${esc(nameOf(m.sender_id))}</div>` : '';
   const meta = `<span class="meta">${hm(d)}${mine ? tickHTML(m) : ''}</span>`;
+  if (m.kind === 'capsule') { renderCapsule(el, m, who, meta); frag.appendChild(el); return frag; }
+  fillContent(el, m, who, meta);
+  frag.appendChild(el); return frag;
+}
+function fillContent(el, m, who, meta) {
   if (m.kind === 'image') {
+    el.classList.add('img');
     const ratio = m.width && m.height ? `aspect-ratio:${m.width}/${m.height};` : '';
     el.innerHTML = `${who}<img alt="Photo" style="${ratio}">${meta}`;
     const img = el.querySelector('img');
@@ -272,7 +282,116 @@ function msgNode(m, prev) {
   } else {
     el.innerHTML = `${who}<span class="txt">${linkify(esc(m.body || ''))}</span>${meta}`;
   }
-  frag.appendChild(el); return frag;
+}
+
+/* ---------- Coin Capsules ---------- */
+function capOpen(m) { return new Date(m.unlock_at).getTime() <= Date.now() && S.caps.has(m.id); }
+function countdown(ms) {
+  if (ms <= 0) return 'opening…';
+  const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), mi = Math.floor(s % 3600 / 60), se = s % 60;
+  if (d >= 1) return `${d}d ${h}h`; if (h >= 1) return `${h}h ${mi}m`; return `${mi}:${String(se).padStart(2, '0')}`;
+}
+function whenLabel(d) { const l = dayLabel(d); return (l === 'Today' ? 'today' : l === 'Yesterday' ? 'yesterday' : l) + ' at ' + hm(d); }
+function renderCapsule(el, m, who, meta, reveal) {
+  const u = new Date(m.unlock_at); const mine = m.sender_id === S.me.id; const cap = S.caps.get(m.id);
+  el.classList.add('cap'); el.classList.remove('img');
+  if (capOpen(m)) {
+    el.classList.add('open'); el.classList.toggle('reveal', !!reveal);
+    const x = { ...cap, id: m.id, chat_id: m.chat_id };
+    const inner = document.createElement('div'); inner.className = 'capin' + (x.kind === 'image' ? ' img' : '');
+    fillContent(inner, x, '', '');
+    el.innerHTML = `${who}<div class="caphd"><img class="coin xs" src="emblem.png" alt="">Capsule · sealed ${esc(dayLabel(new Date(m.created_at)).toLowerCase())}</div>`;
+    el.appendChild(inner); el.insertAdjacentHTML('beforeend', meta);
+    return;
+  }
+  el.classList.add('locked');
+  el.innerHTML = `${who}<div class="capbox"><img class="coin capcoin" src="emblem.png" alt=""><div class="captx"><b>Coin Capsule</b><span>Opens in <b class="cd" data-u="${u.getTime()}">${countdown(u - Date.now())}</b></span><small>${esc(whenLabel(u))}</small></div></div>${mine ? '<button class="peek">Only you can peek</button><div class="peekin" hidden></div>' : ''}${meta}`;
+  if (mine) {
+    const btn = el.querySelector('.peek'), box = el.querySelector('.peekin');
+    btn.onclick = () => {
+      if (!box.hidden) { box.hidden = true; box.innerHTML = ''; btn.textContent = 'Only you can peek'; return; }
+      if (!cap) { toast('Still sealing…'); return; }
+      const inner = document.createElement('div'); inner.className = 'capin' + (cap.kind === 'image' ? ' img' : '');
+      fillContent(inner, { ...cap, id: m.id, chat_id: m.chat_id }, '', ''); box.appendChild(inner); box.hidden = false; btn.textContent = 'Hide';
+    };
+  }
+}
+async function loadCaps(ids) {
+  ids = ids.filter(id => !S.caps.has(id)); if (!ids.length) return [];
+  const { data } = await sb.from('nc_capsules').select('*').in('message_id', ids);
+  for (const c of data || []) S.caps.set(c.message_id, c);
+  return data || [];
+}
+let capBusy = false;
+async function capTick() {
+  // live countdowns in the open chat; open capsules whose time has come
+  const now = Date.now(); const due = [];
+  for (const b of document.querySelectorAll('#msgsInner .cd')) { const u = +b.dataset.u; b.textContent = countdown(u - now); if (u <= now) due.push(b.closest('.m').dataset.id); }
+  if (due.length && !capBusy) {
+    capBusy = true;
+    try {
+      await loadCaps(due);
+      for (const id of due) {
+        if (!S.caps.has(id)) continue;
+        const m = (S.msgs.get(S.open) || []).find(x => x.id === id); const el = document.querySelector(`.m[data-id="${id}"]`);
+        if (m && el) { const who = el.querySelector('.who')?.outerHTML || ''; const meta = el.querySelector('.meta')?.outerHTML || ''; renderCapsule(el, m, who, meta, true); }
+      }
+    } finally { capBusy = false; }
+  }
+  // chat list previews
+  for (const c of S.chats.values()) if (c.last?.kind === 'capsule' && !c.last._shownOpen && new Date(c.last.unlock_at).getTime() <= now) { c.last._shownOpen = true; renderList(); break; }
+}
+setInterval(capTick, 1000);
+
+function setSeal(d) {
+  S.seal = d; $('sealBar').hidden = !d; $('capBtn').classList.toggle('on', !!d);
+  if (d) { $('sealWhen').textContent = whenLabel(d); input.placeholder = 'Seal a message, photo or voice note'; } else input.placeholder = 'Message';
+}
+function presetTimes() {
+  const n = new Date(), out = [];
+  out.push(['In 1 hour', new Date(n.getTime() + 3600e3)]);
+  const tonight = new Date(n); tonight.setHours(21, 0, 0, 0);
+  if (tonight - n > 30 * 60e3) out.push(['Tonight, 9 PM', tonight]);
+  const morn = new Date(n); morn.setDate(n.getDate() + 1); morn.setHours(8, 0, 0, 0); out.push(['Tomorrow, 8 AM', morn]);
+  const wk = new Date(n); wk.setDate(n.getDate() + 7); wk.setHours(9, 0, 0, 0); out.push(['In a week', wk]);
+  const ny = new Date(n.getFullYear() + 1, 0, 1, 0, 0, 0); out.push([`New Year ${ny.getFullYear()}`, ny]);
+  const yr = new Date(n); yr.setFullYear(n.getFullYear() + 1); out.push(['A year from now', yr]);
+  return out;
+}
+function pad2(x) { return String(x).padStart(2, '0'); }
+function localInput(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+$('capBtn').onclick = () => {
+  if (S.seal) { setSeal(null); return; }
+  const box = $('capPresets'); box.innerHTML = '';
+  for (const [label, d] of presetTimes()) { const b = document.createElement('button'); b.className = 'preset'; b.innerHTML = `<b>${esc(label)}</b><small>${esc(whenLabel(d))}</small>`; b.onclick = () => { closeSheets(); setSeal(d); input.focus(); }; box.appendChild(b); }
+  const min = new Date(Date.now() + 5 * 60e3); $('capCustom').min = localInput(min); $('capCustom').value = localInput(new Date(Date.now() + 24 * 3600e3)); $('capErr').textContent = '';
+  openSheet('capSheet');
+};
+$('capCustomGo').onclick = () => {
+  const v = $('capCustom').value; const d = v ? new Date(v) : null;
+  if (!d || isNaN(d)) { $('capErr').textContent = 'Pick a date and time.'; return; }
+  if (d - Date.now() < 2 * 60e3) { $('capErr').textContent = 'Pick a time at least a few minutes away.'; return; }
+  closeSheets(); setSeal(d); input.focus();
+};
+$('sealOff').onclick = () => setSeal(null);
+
+/* send a capsule: inner = {kind, body?, width?, height?, duration_ms?, media_mime?}, blob for media */
+async function sendCapsule(inner, blob, ext) {
+  const unlock = S.seal; setSeal(null);
+  const m = localMsg({ kind: 'capsule', unlock_at: unlock.toISOString() });
+  const cap = { message_id: m.id, chat_id: m.chat_id, sender_id: S.me.id, unlock_at: m.unlock_at, ...inner };
+  if (blob) { cap.media_path = `${m.chat_id}/cap/${m.id}.${ext}`; S.localUrls.set(m.id, URL.createObjectURL(blob)); }
+  S.caps.set(m.id, cap); S.pending.set(m.id, 'sending'); appendMessage(m);
+  if (blob) {
+    const up = await sb.storage.from(BUCKET).upload(cap.media_path, blob, { contentType: inner.media_mime, upsert: false });
+    if (up.error) { S.pending.set(m.id, 'failed'); refreshTicks(m.chat_id); toast("Capsule didn't upload. " + errMsg(up.error)); return; }
+  }
+  const { data, error } = await sb.rpc('nc_send_capsule', { p_id: m.id, p_chat: m.chat_id, p_unlock: m.unlock_at, p_kind: inner.kind, p_body: inner.body ?? null, p_media_path: cap.media_path ?? null, p_media_mime: inner.media_mime ?? null, p_duration_ms: inner.duration_ms ?? null, p_width: inner.width ?? null, p_height: inner.height ?? null });
+  if (error) { S.pending.set(m.id, 'failed'); refreshTicks(m.chat_id); toast("Couldn't seal it. " + errMsg(error)); return; }
+  S.pending.delete(m.id); Object.assign(m, data);
+  const c = S.chats.get(m.chat_id); if (c) { c.last = m; const me = c.members.get(S.me.id); if (me) { me.last_read_at = data.created_at; me.last_delivered_at = data.created_at; } }
+  refreshTicks(m.chat_id); renderList();
+  toast('Sealed until ' + whenLabel(unlock));
 }
 function linkify(s) { return s.replace(/\bhttps?:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener" style="color:var(--gold)">${u}</a>`); }
 function bars(seed) { let h = 0; for (const ch of seed) h = (h * 33 + ch.charCodeAt(0)) >>> 0; let s = ''; for (let i = 0; i < 28; i++) { h = (h * 1103515245 + 12345) >>> 0; s += `<i style="height:${6 + (h % 18)}px"></i>`; } return s; }
@@ -342,6 +461,7 @@ async function insertMsg(m) {
 async function sendText() {
   const body = input.value.trim(); if (!body || !S.open) return;
   input.value = ''; syncComposer(); input.focus();
+  if (S.seal) return sendCapsule({ kind: 'text', body });
   await insertMsg(localMsg({ kind: 'text', body }));
 }
 
@@ -351,6 +471,7 @@ $('photoInput').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f || !S.open) return;
   try {
     const { blob, w, h } = await shrink(f, 1600, 0.82);
+    if (S.seal) return sendCapsule({ kind: 'image', width: w, height: h, media_mime: 'image/jpeg' }, blob, 'jpg');
     const m = localMsg({ kind: 'image', width: w, height: h, media_mime: 'image/jpeg' });
     m.media_path = `${m.chat_id}/${m.id}.jpg`;
     S.localUrls.set(m.id, URL.createObjectURL(blob));
@@ -410,6 +531,7 @@ $('recSend').onclick = sendRecording;
 async function sendRecording() {
   const v = await stopRecording(false); if (!v || v.ms < 600 || !v.blob.size) { if (v) toast('Hold on a bit longer to record.'); return; }
   const ext = /mp4|aac|m4a/.test(v.mime) ? 'm4a' : /ogg/.test(v.mime) ? 'ogg' : 'webm';
+  if (S.seal) { const sv = S.open; S.open = v.chat; try { return await sendCapsule({ kind: 'voice', duration_ms: v.ms, media_mime: v.mime }, v.blob, ext); } finally { S.open = sv; } }
   const m = { id: uuid(), chat_id: v.chat, sender_id: S.me.id, created_at: new Date().toISOString(), kind: 'voice', duration_ms: v.ms, media_mime: v.mime };
   m.media_path = `${m.chat_id}/${m.id}.${ext}`;
   S.localUrls.set(m.id, URL.createObjectURL(v.blob));
@@ -603,6 +725,7 @@ $('peerBtn').onclick = () => {
 };
 
 /* ---------- boot ---------- */
+window.NC.setSeal = setSeal; window.NC.S = S;
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
 setTimeout(() => { if ($('splash').classList.contains('show') && !S.me) { sb.auth.getSession().then(({ data }) => { if (!data.session) show('auth'); }); } }, 2500);
 syncComposer();

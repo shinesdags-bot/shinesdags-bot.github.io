@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
-<link rel="stylesheet" href="app.css?v=20261130135536">
+<link rel="stylesheet" href="app.css?v=20261130155825">
 </head>
 <body>
 <div id="app">
@@ -66,9 +66,11 @@
     <div id="msgs" class="scroll msgs"><div id="msgsInner"></div></div>
     <button id="toBottom" class="fab glass" hidden aria-label="Latest"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
     <footer class="composer glass" id="composer">
+      <div class="seal" id="sealBar" hidden><img class="coin xs" src="emblem.png" alt=""><span>Sealing until <b id="sealWhen"></b></span><button id="sealOff" aria-label="Cancel capsule">Cancel</button></div>
       <div class="row" id="typeRow">
         <button class="icon" id="photoBtn" aria-label="Send photo"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="3"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 5l1.5-2h5L16 5"/></svg></button>
         <input type="file" id="photoInput" accept="image/*" hidden>
+        <button class="icon capbtn" id="capBtn" aria-label="Coin Capsule"><img src="emblem.png" alt=""></button>
         <textarea id="msgInput" rows="1" placeholder="Message" enterkeyhint="send"></textarea>
         <button class="icon send" id="sendBtn" aria-label="Send" hidden><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button>
         <button class="icon mic" id="micBtn" aria-label="Record voice note"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
@@ -115,7 +117,17 @@
     <div class="muted" id="meEmail"></div>
     <button class="btn primary full" id="meSave">Save</button>
     <button class="btn full ghost" id="signOut">Sign out</button>
-    <p class="ver">Neska Chats v1 · build 20261130135536</p>
+    <p class="ver">Neska Chats v1 · build 20261130155825</p>
+  </section>
+
+  <section class="sheet glass" id="capSheet" hidden>
+    <div class="grab"></div>
+    <div class="me-head"><img class="coin" src="emblem.png" alt=""><h3>Coin Capsule</h3><div class="muted">Seal your next message, photo or voice note. They'll see a locked coin with a countdown until it opens.</div></div>
+    <h4>Opens</h4>
+    <div class="presets" id="capPresets"></div>
+    <h4>Or pick a moment</h4>
+    <div class="inline"><input type="datetime-local" id="capCustom"><button class="btn sm primary" id="capCustomGo">Seal</button></div>
+    <div class="err" id="capErr"></div>
   </section>
 
   <section class="sheet glass" id="infoSheet" hidden>
@@ -128,6 +140,6 @@
   <div id="toast" class="toast" hidden></div>
 </div>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=20261130135536"></script>
+<script src="app.js?v=20261130155825"></script>
 </body>
 </html>

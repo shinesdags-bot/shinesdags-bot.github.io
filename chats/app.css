@@ -157,3 +157,31 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .viewer img{max-width:100%;max-height:100%;object-fit:contain}
 .viewer .close{position:absolute;top:calc(var(--sat) + 10px);right:10px;background:rgba(255,255,255,.1)}
 .toast{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--sab) + 90px);z-index:30;padding:10px 16px;border-radius:14px;background:var(--glass2);border:1px solid var(--line2);font-size:14px;max-width:86%;text-align:center}
+/* Coin Capsules */
+.capbtn img{width:28px;height:28px;border-radius:50%;filter:drop-shadow(0 2px 5px rgba(0,0,0,.45));transition:transform .3s}
+.capbtn.on img{transform:rotateY(180deg) scale(1.1);box-shadow:0 0 0 2px var(--gold),0 0 14px rgba(232,196,168,.6)}
+.seal{display:flex;align-items:center;gap:8px;margin:0 4px 8px;padding:8px 10px 8px 8px;border-radius:14px;background:linear-gradient(135deg,rgba(232,196,168,.18),rgba(201,138,155,.16));border:1px solid var(--line2);font-size:14px}
+.seal span{flex:1;color:var(--text2)} .seal b{color:var(--gold)}
+.seal button{color:var(--gold);font-weight:600;font-size:14px}
+.presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.preset{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid var(--line);text-align:left}
+.preset b{font-weight:600} .preset small{color:var(--muted);font-size:12px}
+.preset:active{background:rgba(232,196,168,.14)}
+#capCustom{color-scheme:dark}
+.m.cap{background:linear-gradient(145deg,rgba(232,196,168,.16),rgba(122,58,90,.5));border:1px solid var(--line2);box-shadow:0 6px 22px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.08);min-width:230px}
+.capbox{display:flex;align-items:center;gap:12px;padding:4px 2px 2px}
+.capcoin{width:58px;height:58px;animation:wobble 4s ease-in-out infinite}
+@keyframes wobble{0%,100%{transform:perspective(500px) rotateY(-18deg)}50%{transform:perspective(500px) rotateY(18deg)}}
+.captx{display:flex;flex-direction:column;gap:1px}
+.captx>b{font-size:15px;background:linear-gradient(90deg,var(--gold),var(--rose));-webkit-background-clip:text;background-clip:text;color:transparent}
+.captx span{font-size:14px;color:var(--text)} .captx .cd{font-variant-numeric:tabular-nums;color:var(--gold)}
+.captx small{font-size:12px;color:var(--text2)}
+.peek{display:block;margin:8px 0 2px;font-size:12.5px;color:var(--gold);font-weight:600}
+.peekin{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line2);opacity:.85}
+.caphd{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--gold);font-weight:600;margin-bottom:5px}
+.capin.img img{display:block;width:100%;border-radius:12px;max-height:320px;object-fit:cover}
+.capin .txt{white-space:pre-wrap}
+.m.cap.reveal .caphd .coin{animation:spinonce 1s cubic-bezier(.3,.7,.2,1)}
+.m.cap.reveal .capin{animation:unseal .9s .25s both cubic-bezier(.2,.8,.2,1)}
+@keyframes spinonce{from{transform:perspective(500px) rotateY(0) scale(2)}to{transform:perspective(500px) rotateY(720deg) scale(1)}}
+@keyframes unseal{from{opacity:0;filter:blur(10px);transform:scale(.96)}to{opacity:1;filter:none;transform:none}}
