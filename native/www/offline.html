@@ -157,7 +157,11 @@ function wire(a){
   a.addEventListener("timeupdate",function(){if(a===cur())tick();});
   a.addEventListener("ended",function(){if(a===cur()&&!fading)next(true);});
   a.addEventListener("play",function(){if(a===cur())state();});
-  a.addEventListener("pause",function(){if(a===cur())state();});
+  a.addEventListener("playing",function(){if(a===cur())advClear();});
+  a.addEventListener("pause",function(){if(a!==cur())return;state();
+    // a pause nobody asked for at a song's end: make sure the next song really starts
+    if(want&&!adv&&isFinite(a.duration)&&a.currentTime>=a.duration-1)advArm();});
+  a.addEventListener("stalled",function(){if(a===cur()&&adv&&!advT)advT=setTimeout(advCheck,2500);});
   a.addEventListener("loadedmetadata",function(){if(a===cur()){$("tDur").textContent=fmt(a.duration);pos_();}});
   a.addEventListener("error",function(){if(a===cur()&&a.getAttribute("src")){$("state").textContent="Couldn't play that song";setTimeout(function(){next(true);},800);}});
 }
@@ -173,7 +177,7 @@ function unlock(){ // inside a tap: the moment iOS lets audio start
   resume();
 }
 function resume(){if(ctx&&ctx.state!=="running"){try{var p=ctx.resume();if(p&&p.catch)p.catch(function(){});}catch(e){}}}
-document.addEventListener("visibilitychange",resume);
+document.addEventListener("visibilitychange",function(){resume();if(!document.hidden&&adv)advCheck();});
 /* safety net: if the audio graph stops (an iOS interruption), carry on with plain elements, no fades */
 function toPlain(){
   var old=els,o=old[act],t=o.currentTime||0,src=o.getAttribute("src"),was=!o.paused;
@@ -182,7 +186,18 @@ function toPlain(){
   ctx=null;gains=[null,null];an=null;plain=true;fading=null;els=[mk(),mk()];act=0;els.forEach(wire);
   if(src){var a=els[0];a.src=src;a.addEventListener("loadedmetadata",function f(){a.removeEventListener("loadedmetadata",f);try{a.currentTime=t;}catch(e){}},false);if(was)go(a);}
 }
-function go(a){try{var p=a.play();if(p&&p.catch)p.catch(function(){state();});}catch(e){}}
+function go(a){want=true;try{var p=a.play();if(p&&p.catch)p.catch(function(){state();});}catch(e){}}
+/* watchdog: after an automatic song change the song must actually play; retry play() if not.
+   Timers may be throttled while locked, so it is also checked when the screen comes back. */
+var want=false,adv=0,advN=0,advT=null,preKey="";
+function advArm(){adv=Date.now();advN=0;clearTimeout(advT);advT=setTimeout(advCheck,2500);}
+function advClear(){adv=0;advN=0;clearTimeout(advT);advT=null;}
+function advCheck(){advT=null;var a=cur();
+  if(!adv||!want){advClear();return;}
+  if(!a.paused&&a.readyState>=3){advClear();return;}
+  if(++advN>6){advClear();return;}
+  resume();try{var p=a.play();if(p&&p.catch)p.catch(function(){});}catch(e){}
+  advT=setTimeout(advCheck,2500);}
 function setGain(i,v){var g=gains[i];if(!g)return;try{g.gain.cancelScheduledValues(ctx.currentTime);g.gain.setValueAtTime(v,ctx.currentTime);}catch(e){g.gain.value=v;}}
 function stopFade(){
   if(!fading)return;
@@ -209,6 +224,8 @@ function next(auto){
   stopFade();
   var p=pos+1;if(p>=order.length){p=0;if(shuffle)makeOrder(-1);}
   pos=p;var i=order[pos],o=els[1-act];
+  if(auto){ // end of a song (screen may be locked): same element, new src, play() right here in its event
+    resume();load(cur(),songs[i]);setGain(act,1);go(cur());show();preloadNext();advArm();return;}
   try{cur().pause();}catch(e){}
   if(o.dataset.sid===songs[i].id){act=1-act;try{cur().currentTime=0;}catch(e){}}else load(cur(),songs[i]);
   setGain(act,1);go(cur());show();preloadNext();
@@ -224,7 +241,7 @@ function toggle(){
   unlock();
   if(!songs.length)return;
   if(pos<0){makeOrder(shuffle?Math.floor(Math.random()*songs.length):0);playIndex(order[0]);return;}
-  var a=cur();if(a.paused){resume();go(a);if(fading)go(fading.old);}else{a.pause();if(fading)stopFade();}
+  var a=cur();if(a.paused){resume();go(a);if(fading)go(fading.old);}else{want=false;advClear();a.pause();if(fading)stopFade();}
 }
 /* near a song's end: the next one starts under it and the two cross with equal-power curves */
 function curve(up){var n=64,c=new Float32Array(n);for(var k=0;k<n;k++){var x=k/(n-1);c[k]=up?Math.sin(x*Math.PI/2):Math.cos(x*Math.PI/2);}return c;}
@@ -240,7 +257,9 @@ function tick(){
       if(mx>0.0005)heard=true;else if(++quiet>20){quiet=0;toPlain();return;}
     }
   }
-  if(!ctx||plain||fading||!xfSec||a.paused||!isFinite(d))return;
+  if(document.hidden&&!fading&&!a.paused&&isFinite(d)&&d-a.currentTime<=0.3&&peek()>=0){
+    var k=a.getAttribute("src")+"@"+pos;if(preKey!==k){preKey=k;next(true);}return;}
+  if(!ctx||plain||fading||!xfSec||a.paused||!isFinite(d)||document.hidden)return; // hidden: the 'ended' path, no fade
   var left=d-a.currentTime;
   if(d<2*xfSec+2||left>xfSec)return;
   var n=peek();if(n<0)return;
@@ -294,7 +313,7 @@ function show(){
   else if(navigator.mediaSession&&window.MediaMetadata){try{navigator.mediaSession.metadata=new MediaMetadata({title:s.title||"Untitled",artist:s.artist||"",album:"Neska Music",artwork:[{src:abs,sizes:"512x512"}]});}catch(e){}}
 }
 function handlers(){
-  var h={play:function(){if(cur().paused)toggle();},pause:function(){if(!cur().paused)toggle();},nexttrack:function(){next(false);},previoustrack:function(){prev();},
+  var h={play:function(){resume();if(cur().paused)toggle();},pause:function(){if(!cur().paused)toggle();},nexttrack:function(){resume();next(false);},previoustrack:function(){resume();prev();},
     seekto:function(d){var a=cur();if(d&&isFinite(d.seekTime)){stopFade();try{a.currentTime=d.seekTime;}catch(e){}pos_();}}};
   Object.keys(h).forEach(function(k){
     if(MSP)q(function(){return MSP.setActionHandler({action:k},function(d){h[k](d||{});});});

@@ -72,7 +72,8 @@
     last = sig;
     q(function () { return W.update(p); });
   }
-  function push() { if (!timer) timer = setTimeout(send, 250); }
+  // hidden (locked): timers are throttled, so the widget/now-playing feed is sent at once on each change
+  function push() { if (document.hidden) { if (timer) clearTimeout(timer); send(); return; } if (!timer) timer = setTimeout(send, 250); }
 
   var MS = window.MediaSession, P = MS && MS.prototype;
   var dm = P && Object.getOwnPropertyDescriptor(P, "metadata"), dp = P && Object.getOwnPropertyDescriptor(P, "playbackState");

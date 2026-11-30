@@ -2118,6 +2118,8 @@
   audio.crossOrigin = "anonymous"; // before any src, so Studio sound can route it later
   audio.preload = "auto"; // the element that plays buffers ahead, so the first tap starts sooner
   function onAudio(ev, fn) { audio.addEventListener(ev, fn); }
+  // inside the iPhone/Android app (Capacitor): a locked or backgrounded WebView throttles timers, so no timer-driven fades there
+  var NATIVE_APP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
   /* ---------- Background work queue ----------
      Covers, quality reads and syncs wait until the song asked for is playing, or until
@@ -2514,6 +2516,18 @@
     var tok = ++offTok, prevOff = offURL; offURL = null;
     var skipOff = !!(t && t.offlineSkip); if (t) t.offlineSkip = false;
     var off = window.NeskaOffline;
+    var ready = t && t.cloudId && !skipOff ? nxTake(t) : null;
+    if (ready) {
+      // Saved offline, its blob URL made ready before the change: same element, src and play now
+      if (prevOff && prevOff !== ready) { var po = prevOff; setTimeout(function () { try { URL.revokeObjectURL(po); } catch (e) {} }, 0); }
+      t.pending = false;
+      offURL = ready;
+      audio.src = offURL; audio.load(); applyRate();
+      renderTrack();
+      if (play) start(); else setLoading(false);
+      return;
+    }
+    if (nxPrep && nxPrep.t === t) nxRevoke(); // still reading: this load reads it itself
     if (t && t.cloudId && !skipOff && off && off.has(t.cloudId)) {
       // Saved offline: play the stored blob, no signing, no network
       t.pending = true;
@@ -2576,7 +2590,8 @@
     engResume();
     try { pr = audio.play(); } catch (e) { pr = null; wantsPlay = false; setLoading(false); syncPlaying(); BG.release(); }
     if (pr && pr.catch) pr.catch(function (err) {
-      if (err && err.name === "NotAllowedError") { wantsPlay = false; setLoading(false); syncPlaying(); BG.release(); toast("Tap play to start."); }
+      if (err && err.name === "NotAllowedError" && advPending && document.hidden) { setLoading(false); syncPlaying(); } // locked song change: the watchdog retries, unlocking resumes
+      else if (err && err.name === "NotAllowedError") { wantsPlay = false; setLoading(false); syncPlaying(); BG.release(); toast("Tap play to start."); }
       else if (err && err.name === "AbortError") { /* a newer load replaced this one */ }
       // other failures surface through the audio "error" event
     });
@@ -3137,9 +3152,94 @@
   onAudio("ended", function () {
     if (br) return; // the crossfade finishes this track itself
     if (pm) { pmEnded(); return; } // the mix ran out: pmEnded advances, not this handler
+    autoAdvance();
+  });
+  /* ---------- Background advance ----------
+     A locked phone throttles timers and blocks starting a second element, so a song change
+     there happens right inside the element's own events: the same <audio> element gets the
+     next song's src and play() at once. The next song's playable URL (its offline copy as a
+     blob URL, or a fresh signed URL) is made ready during the last 40 s, so load() needs no wait. */
+  var nxPrep = null, advPending = 0, advTries = 0, advTimer = null, preFrom = null;
+  function autoAdvance() {
+    wakeAudio();
     countPlay();
-    if (repeat === "one") { resetPlay(); audio.currentTime = 0; start(); return; }
-    next(false);
+    var wasCur = cur, wasSrc = audio.getAttribute("src");
+    if (repeat === "one") { resetPlay(); audio.currentTime = 0; start(); }
+    else next(false);
+    if (wantsPlay) advArm(wasSrc); else advClear();
+    return wasCur;
+  }
+  function wakeAudio() { // resume any Web Audio context that a lock or interruption suspended
+    engResume();
+    if (bridgeCtx && bridgeCtx.state !== "running" && xfSec) { try { var p = bridgeCtx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+  }
+  function nxRevoke() { var n = nxPrep; nxPrep = null; if (n && n.url && n.url !== offURL) { try { URL.revokeObjectURL(n.url); } catch (e) {} } }
+  function nxPrepare() { // the next song's offline copy as a ready blob URL, or its signed URL
+    if (repeat === "one" || !tracks.length) return;
+    var n = peekIndex(), t = n > -1 ? tracks[n] : null;
+    if (!t || t === tracks[cur]) return;
+    if (nxPrep && nxPrep.t === t) return;
+    nxRevoke();
+    var off = window.NeskaOffline, cloud = window.NeskaCloud;
+    if (t.cloudId && !t.offlineSkip && off && off.has(t.cloudId)) {
+      var job = nxPrep = { t: t, url: null };
+      off.get(t.cloudId).then(function (blob) {
+        if (nxPrep !== job || !blob) return;
+        job.url = URL.createObjectURL(blob);
+      }, function () {});
+      return;
+    }
+    nxPrep = { t: t, url: null, cloud: true };
+    if (cloud && cloud.needsSrc(t)) { try { Promise.resolve(cloud.resolve(t)).catch(function () {}); } catch (e) {} }
+  }
+  function nxTake(t) { // the prepared blob URL for t, or null; hands ownership to the caller
+    var n = nxPrep;
+    if (!n || n.t !== t || !n.url) return null;
+    nxPrep = null; return n.url;
+  }
+  /* watchdog: after an automatic song change, playback must actually start; retry play() if not */
+  function advArm(fromSrc) {
+    advPending = Date.now(); advTries = 0;
+    clearTimeout(advTimer); advTimer = setTimeout(advCheck, 2500);
+  }
+  function advClear() { advPending = 0; advTries = 0; clearTimeout(advTimer); advTimer = null; }
+  function advCheck() {
+    advTimer = null;
+    if (!advPending || !wantsPlay || br || (pm && pm.swapping)) { advClear(); return; }
+    var t = tracks[cur];
+    if (!audio.paused && audio.readyState >= 3) { advClear(); return; } // it plays
+    if (++advTries > 6) { advClear(); return; }
+    if (t && !t.pending) {
+      wakeAudio();
+      if (!audio.getAttribute("src")) load(cur, true);
+      else { try { var pr = audio.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} }
+    }
+    advTimer = setTimeout(advCheck, 2500);
+  }
+  onAudio("playing", function () { advClear(); updatePositionState(); });
+  onAudio("pause", function () { // a pause nobody asked for, right at a song change: try again
+    if (!wantsPlay || br || pm) return;
+    var d = audio.duration, near = isFinite(d) && d > 0 && (audio.currentTime || 0) >= d - 1;
+    if (near && !advPending) advArm(audio.getAttribute("src"));
+  });
+  onAudio("stalled", function () { if (advPending && !advTimer) advTimer = setTimeout(advCheck, 2500); });
+  onAudio("timeupdate", function () {
+    if (br || pm || !wantsPlay || seeking || audio.paused) return;
+    var d = audio.duration, c = audio.currentTime || 0;
+    if (!isFinite(d) || d <= 0) return;
+    var rem = (d - c) / rate;
+    if (rem <= 40) nxPrepare();
+    // hidden: change a moment before the end, from this event, so the element never idles
+    var key = audio.getAttribute("src") + "@" + cur;
+    if (document.hidden && rem <= 0.3 && repeat !== "one" && preFrom !== key && nxPrep) {
+      var t = tracks[peekIndex()], cl = window.NeskaCloud;
+      var ready = nxPrep.t === t && (nxPrep.url || (nxPrep.cloud && !(cl && cl.needsSrc(t))));
+      if (ready) { preFrom = key; autoAdvance(); }
+    }
+  });
+  document.addEventListener("visibilitychange", function () {
+    wakeAudio();
+    if (!document.hidden && advPending && wantsPlay && audio.paused && !br) advCheck();
   });
   onAudio("error", function () {
     if (!audio.getAttribute("src") || !tracks.length) return;
@@ -3576,7 +3676,7 @@
   }
   function brCheck() {
     if (pmActive() || PM.busy && pmOn) return; // the pre-mix owns this change
-    if (br || !xfSec || seeking || audio.paused || !wantsPlay || (document.hidden && !liveActive())) return;
+    if (br || !xfSec || seeking || audio.paused || !wantsPlay || bgNoFade()) return;
     // times here are wall-clock: song time divided by the speed
     var t = tracks[cur], d = audio.duration, rem = (d - (audio.currentTime || 0)) / rate, src = audio.getAttribute("src");
     if (!t || !src || !isFinite(d) || d / rate < 2 * xfSec || rem > xfSec + 25) return;
@@ -3626,6 +3726,7 @@
       iF.gain.setValueAtTime(0, t0); iF.gain.setValueCurveAtTime(sinC, tF, T);
       b.t0 = t0; b.tF = tF; b.T = T; b.off = off;
       oS.start(t0, off); iS.start(tF, 0);
+      oS.onended = function () { if (br === b && !b.back) brEnd(); }; // audio-clock backstop if timers are throttled
     } catch (e) { brKill(b); brSkip("audio engine error"); return; } // not possible: the song ends and changes as usual
     br = b;
     audio.pause(); // the buffer carries the song from here
@@ -3749,6 +3850,8 @@
     else audio.currentTime = t;
   }
   function brHide() { brRelease(); if (br) brBack(true); } // no fades in the background
+  // hidden: no buffer fade in the app (timers throttled), nor in a browser without live lock-screen fades
+  function bgNoFade() { return !!document.hidden && (NATIVE_APP || !liveActive()); }
   function brState() { // an interruption (call, Siri) during a fade pauses like the element would
     var b = br; if (!b || !b.live || b.back || bridgeCtx.state === "running") return;
     if (liveActive()) { brCancel(wantsPlay); return; } // live test: the element carries on
@@ -3756,7 +3859,7 @@
     brCancel(false); wantsPlay = false; setLoading(false); syncPlaying();
   }
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden) { if (!liveActive()) brHide(); } // live test: keep the prefetch and any fade
+    if (document.hidden) { if (bgNoFade()) brHide(); } // browser live fades: keep the prefetch and any fade
 
     else if (bridgeCtx && bridgeCtx.state !== "running" && xfSec) { try { var p = bridgeCtx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
   });
@@ -4307,8 +4410,8 @@
   function throttlePosition() { var n = Date.now(); if (n - lastPos > 4000) { lastPos = n; updatePositionState(); } }
   if ("mediaSession" in navigator) {
     var handlers = {
-      play: start, pause: pause,
-      previoustrack: prev, nexttrack: function () { next(true); },
+      play: function () { wakeAudio(); start(); }, pause: pause,
+      previoustrack: function () { wakeAudio(); prev(); }, nexttrack: function () { wakeAudio(); next(true); },
       seekbackward: function (d) { seekBy(-(d && d.seekOffset || 10)); },
       seekforward: function (d) { seekBy(d && d.seekOffset || 10); },
       seekto: function (d) { if (d && d.seekTime != null) { if (br || pm) seekTo(d.seekTime); else if (d.fastSeek && audio.fastSeek) audio.fastSeek(d.seekTime); else audio.currentTime = d.seekTime; updateTime(); updatePositionState(); } }
