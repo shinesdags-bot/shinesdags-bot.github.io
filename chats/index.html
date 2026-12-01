@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
-<link rel="stylesheet" href="app.css?v=20261201122609">
+<link rel="stylesheet" href="app.css?v=20261201133039">
 </head>
 <body>
 <div id="app">
@@ -45,7 +45,7 @@
   <section id="list" class="screen">
     <header class="bar glass top">
       <button class="icon me-btn" id="meBtn" aria-label="Your profile"><span class="av sm" id="meAv"></span></button>
-      <div class="title"><img src="emblem.png" alt="" class="coin xs"> Chats</div>
+      <div class="title"><img src="emblem.png" alt="" class="coin xs"> <span id="listTitle">Chats</span></div>
       <button class="icon" id="newBtn" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.3z"/><path d="M12 8v6M9 11h6"/></svg></button>
     </header>
     <div class="search glass"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg><input id="listSearch" placeholder="Search" enterkeyhint="search"></div>
@@ -57,7 +57,47 @@
       <p>Start one with a friend's email. They need a Neska account too.</p>
       <button class="btn primary" id="emptyNew">Start a chat</button>
     </div>
+    <div id="statusPane" class="scroll" hidden>
+      <div class="st-me" id="stMe">
+        <button class="st-me-main" id="stMeMain"><span class="ring" id="stMeRing"></span><span class="mid"><b>My status</b><small id="stMeSub">Tap to add an update</small></span></button>
+        <button class="st-add txt" id="stAddText" aria-label="Text status"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button>
+        <button class="st-add cam" id="stAddPhoto" aria-label="Photo status"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.6"/></svg></button>
+      </div>
+      <h4 class="st-h" id="stRecentH" hidden>Recent updates</h4><div id="stRecent"></div>
+      <h4 class="st-h" id="stSeenH" hidden>Viewed updates</h4><div id="stSeen"></div>
+      <div class="st-empty" id="stEmpty" hidden><span class="live"><img src="emblem.png" alt="" class="coin"></span><p>No updates from your chats yet.<br>Share a moment. It disappears after 24 hours.</p></div>
+    </div>
+    <input type="file" id="stPhotoInput" accept="image/*" hidden>
+    <nav class="tabs glass" id="tabs">
+      <button class="tab on" data-tab="chats"><svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.3z"/></svg><span>Chats</span><i class="dot" id="chatsDot" hidden></i></button>
+      <button class="tab" data-tab="status"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="4"/></svg><span>Status</span><i class="dot" id="statusDot" hidden></i></button>
+    </nav>
   </section>
+
+  <!-- Status: text composer -->
+  <section class="st-compose" id="stText" hidden>
+    <div class="st-top"><button class="st-x" id="stTextX" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><span></span><button class="st-tool" id="stFont" aria-label="Font">Aa</button><button class="st-tool" id="stBgBtn" aria-label="Colour"><i id="stBgDot"></i></button></div>
+    <textarea id="stTextIn" maxlength="700" placeholder="Type a status" rows="1"></textarea>
+    <div class="st-swatches" id="stSwatches"></div>
+    <button class="st-post" id="stTextPost" aria-label="Post"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button>
+  </section>
+  <!-- Status: photo composer -->
+  <section class="st-compose photo" id="stPhoto" hidden>
+    <div class="st-top"><button class="st-x" id="stPhotoX" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <img id="stPhotoImg" alt="">
+    <div class="st-cap"><input id="stCapIn" maxlength="300" placeholder="Add a caption…"><button class="st-post in" id="stPhotoPost" aria-label="Post"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></div>
+  </section>
+  <!-- Status: viewer -->
+  <section class="st-view" id="stView" hidden>
+    <div class="st-bars" id="stBars"></div>
+    <div class="st-head"><span class="av sm" id="stAv"></span><div class="mid"><b id="stWho"></b><small id="stWhen"></small></div><button class="st-x" id="stDel" aria-label="Delete status" hidden><svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/></svg></button><button class="st-x" id="stClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="st-stage" id="stStage"></div>
+    <div class="st-foot">
+      <button class="st-views" id="stViews" hidden><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span id="stViewsN">0</span></button>
+      <div class="st-reply" id="stReplyRow"><div class="st-reacts"><button>❤️</button><button>🔥</button><button>😂</button><button>😍</button><button>🪙</button></div><form id="stReplyForm"><input id="stReplyIn" maxlength="500" placeholder="Reply…" enterkeyhint="send"><button class="st-post in" aria-label="Send reply"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form></div>
+    </div>
+  </section>
+  <section class="sheet glass" id="viewsSheet" hidden><div class="grab"></div><h4>Viewed by</h4><div id="viewsList"></div></section>
 
   <!-- Chat view -->
   <section id="chat" class="screen">
@@ -124,7 +164,7 @@
     <div class="themes" id="themeGrid"></div>
     <button class="btn primary full" id="meSave">Save</button>
     <button class="btn full ghost" id="signOut">Sign out</button>
-    <p class="ver">Neska Chats v1.3 · build 20261201122609</p>
+    <p class="ver">Neska Chats v1.4 · build 20261201133039</p>
   </section>
 
   <section class="sheet glass" id="capSheet" hidden>
@@ -155,6 +195,6 @@
   <div id="toast" class="toast" hidden></div>
 </div>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=20261201122609"></script>
+<script src="app.js?v=20261201133039"></script>
 </body>
 </html>

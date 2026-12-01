@@ -129,11 +129,11 @@ async function start() {
     subscribe();
     sb.rpc('nc_mark_delivered').then(() => {});
     touch();
-    show('list'); syncPush(false);
+    show('list'); syncPush(false); loadStatuses().catch(() => {});
     const want = location.hash.match(/^#c=([0-9a-f-]{36})/); if (want && S.chats.has(want[1])) openChat(want[1], true);
   } catch (e) { console.error(e); toast(errMsg(e)); show('list'); }
 }
-function stop() { try { S.ch && sb.removeChannel(S.ch); S.pres && sb.removeChannel(S.pres); S.typ && sb.removeChannel(S.typ); } catch {} S.ch = S.pres = S.typ = null; S.chats.clear(); S.msgs.clear(); S.full.clear(); S.profiles.clear(); S.open = null; S.online.clear(); S.caps.clear(); }
+function stop() { try { S.ch && sb.removeChannel(S.ch); S.pres && sb.removeChannel(S.pres); S.typ && sb.removeChannel(S.typ); } catch {} S.ch = S.pres = S.typ = null; S.chats.clear(); S.msgs.clear(); S.full.clear(); S.profiles.clear(); S.open = null; S.online.clear(); S.caps.clear(); S.st?.clear(); }
 
 /* ---------- data ---------- */
 async function loadChats() {
@@ -212,7 +212,7 @@ function renderList() {
     b.onclick = () => openChat(c.id);
     box.appendChild(b);
   }
-  $('emptyList').hidden = S.chats.size > 0;
+  $('emptyList').hidden = S.chats.size > 0 || S.tab === 'status';
   document.title = totalUnread ? `(${totalUnread}) Neska Chats` : 'Neska Chats';
   $('backUnread').textContent = (() => { let u = 0; for (const c of S.chats.values()) if (c.id !== S.open) u += c.unread; return u ? u : ''; })();
 }
@@ -265,6 +265,7 @@ function msgNode(m, prev) {
   let who = c?.is_group && !mine && !cont ? `<div class="who" style="color:${colorOf(m.sender_id)}">${esc(nameOf(m.sender_id))}</div>` : '';
   if (m.deleted_at) { el.classList.add('del'); el.classList.remove('img'); el.innerHTML = `${who}<span class="txt"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 18L18 6"/></svg>${mine ? 'You deleted this message' : 'This message was deleted'}</span><span class="meta">${hm(d)}</span>`; frag.appendChild(el); return frag; }
   if (m.reply_to) who += quoteHTML(m.reply_to, m.chat_id);
+  if (m.status_quote) who += `<div class="quote stq"><b>${mine ? 'You replied to their status' : 'Replied to your status'}</b><span>${esc(m.status_quote)}</span></div>`;
   const meta = `<span class="meta">${hm(d)}${mine ? tickHTML(m) : ''}</span>`;
   if (m.kind === 'capsule') { renderCapsule(el, m, who, meta); frag.appendChild(el); return frag; }
   fillContent(el, m, who, meta);
@@ -458,7 +459,7 @@ function localMsg(fields) {
 }
 async function insertMsg(m) {
   S.pending.set(m.id, 'sending'); appendMessage(m);
-  const row = { id: m.id, chat_id: m.chat_id, sender_id: m.sender_id, kind: m.kind, body: m.body ?? null, media_path: m.media_path ?? null, media_mime: m.media_mime ?? null, duration_ms: m.duration_ms ?? null, width: m.width ?? null, height: m.height ?? null, reply_to: m.reply_to ?? null };
+  const row = { id: m.id, chat_id: m.chat_id, sender_id: m.sender_id, kind: m.kind, body: m.body ?? null, media_path: m.media_path ?? null, media_mime: m.media_mime ?? null, duration_ms: m.duration_ms ?? null, width: m.width ?? null, height: m.height ?? null, reply_to: m.reply_to ?? null, status_quote: m.status_quote ?? null };
   const { data, error } = await sb.from('nc_messages').insert(row).select().single();
   if (error) { S.pending.set(m.id, 'failed'); refreshTicks(m.chat_id); toast("Couldn't send. " + errMsg(error)); return false; }
   S.pending.delete(m.id); Object.assign(m, data);
@@ -586,6 +587,8 @@ function subscribe() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'nc_messages' }, p => onMessage(p.new))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'nc_messages' }, p => onMsgUpdate(p.new))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'nc_members' }, p => onMember(p))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'nc_statuses' }, p => onStatusChange(p))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'nc_status_views' }, p => onStatusChange(p))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'nc_chats' }, p => { const c = S.chats.get(p.new.id); if (c) { Object.assign(c, { title: p.new.title, avatar_path: p.new.avatar_path }); renderList(); if (S.open === c.id) renderHeader(); } })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'nc_profiles' }, p => { if (S.profiles.has(p.new.id)) { S.profiles.set(p.new.id, { ...S.profiles.get(p.new.id), ...p.new }); renderList(); if (S.open) renderHeader(); } })
     .subscribe(st => { if (st === 'SUBSCRIBED' && S.resync) { S.resync = false; resync(); } if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') S.resync = true; });
@@ -882,13 +885,241 @@ function renderPush() {
   $('pushBtn').hidden = !(st === 'default' || (st === 'granted' && S.pushOn === false)); $('pushOff').hidden = !(st === 'granted' && S.pushOn === true);
   if (st === 'granted' && S.pushOn === false) $('pushTxt').textContent = 'Off on this device.';
   let dismissed = false; try { dismissed = localStorage.getItem('nc-push-tip') === '1'; } catch {}
-  $('pushTip').hidden = !(st === 'default' && !dismissed);
+  $('pushTip').hidden = !(st === 'default' && !dismissed) || S.tab === 'status';
 }
 $('pushBtn').onclick = () => syncPush(true);
 $('pushTipOn').onclick = () => syncPush(true);
 $('pushTipX').onclick = () => { try { localStorage.setItem('nc-push-tip', '1'); } catch {} renderPush(); };
 $('pushOff').onclick = async () => { await dropPush(); localStorage.setItem('nc-push-off', '1'); renderPush(); };
 window.NC.syncPush = syncPush;
+
+
+/* ---------- Status (24h updates) ---------- */
+const ST_BG = {
+  plum: 'linear-gradient(160deg,#5b2445 0%,#2a0b22 55%,#1a0f1f 100%)',
+  rose: 'linear-gradient(150deg,#f3c9bd 0%,#d48a9e 50%,#8a3a5e 100%)',
+  pearl: 'radial-gradient(120% 90% at 20% 10%,#fffaf6 0%,#f7dce3 45%,#e7c29a 100%)',
+  gold: 'linear-gradient(150deg,#2a1e0c 0%,#8a6526 45%,#f0cf86 100%)',
+  ocean: 'linear-gradient(160deg,#0d4a66 0%,#136a84 45%,#5fc8d8 100%)',
+  emerald: 'linear-gradient(160deg,#06281a 0%,#1f6b4a 50%,#e6cf8a 120%)',
+  sunset: 'linear-gradient(160deg,#ff8a6b 0%,#c94b5a 50%,#5b2445 100%)',
+  lilac: 'linear-gradient(160deg,#c3aeef 0%,#a98bdc 45%,#d6a97c 100%)',
+};
+const ST_DARK_TEXT = new Set(['pearl']);
+const ST_FONTS = ['serif', 'sans', 'script', 'mono'];
+S.st = new Map(); S.stSeen = new Set(); S.stViews = new Map(); S.tab = 'chats';
+S.stDraft = { bg: 'rose', font: 'serif' };
+
+const stAlive = s => new Date(s.expires_at) > Date.now();
+function agoText(d) {
+  const m = Math.max(0, Math.round((Date.now() - new Date(d)) / 60000));
+  if (m < 1) return 'Just now'; if (m < 60) return m + 'm ago'; const h = Math.round(m / 60); return h < 24 ? h + 'h ago' : 'Yesterday';
+}
+function stPreview(s) { return s.kind === 'text' ? (s.body || '').slice(0, 100) : '📷 ' + (s.body ? s.body.slice(0, 90) : 'Photo'); }
+async function loadStatuses() {
+  const [{ data: rows }, { data: views }] = await Promise.all([
+    sb.from('nc_statuses').select('*').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: true }),
+    sb.from('nc_status_views').select('status_id,viewer_id,seen_at'),
+  ]);
+  S.st.clear(); S.stSeen.clear(); S.stViews.clear();
+  for (const r of rows || []) { if (!S.st.has(r.user_id)) S.st.set(r.user_id, []); S.st.get(r.user_id).push(r); }
+  const mine = new Set((S.st.get(S.me.id) || []).map(x => x.id));
+  for (const v of views || []) {
+    if (v.viewer_id === S.me.id) S.stSeen.add(v.status_id);
+    if (mine.has(v.status_id)) { if (!S.stViews.has(v.status_id)) S.stViews.set(v.status_id, []); S.stViews.get(v.status_id).push(v); }
+  }
+  const missing = [...S.st.keys()].filter(u => !S.profiles.has(u)); if (missing.length) await loadProfiles(missing);
+  renderStatus();
+}
+function ringHTML(list) {
+  const n = list.length; if (!n) return '';
+  const gap = n > 1 ? 5 : 0, seg = 360 / n; const stops = [];
+  list.forEach((s, i) => {
+    const c = S.stSeen.has(s.id) ? 'rgba(var(--ink-rgb),.28)' : null;
+    const a = i * seg + gap / 2, b = (i + 1) * seg - gap / 2;
+    const col = c || (i % 2 ? 'var(--rose)' : 'var(--gold)');
+    if (gap) stops.push(`transparent ${a - gap / 2}deg ${a}deg`);
+    stops.push(`${col} ${a}deg ${b}deg`);
+    if (gap) stops.push(`transparent ${b}deg ${b + gap / 2}deg`);
+  });
+  return `conic-gradient(from -90deg, ${stops.join(',')})`;
+}
+function ringEl(uid, list) {
+  const r = document.createElement('span'); r.className = 'ring'; r.style.background = ringHTML(list) || 'none';
+  r.appendChild(avSpan({ uid }, 'sm')); return r;
+}
+function stGroups() {
+  const out = [];
+  for (const [uid, list0] of S.st) { if (uid === S.me.id) continue; const list = list0.filter(stAlive); if (!list.length) continue; out.push({ uid, list, last: list[list.length - 1], unseen: list.some(s => !S.stSeen.has(s.id)) }); }
+  out.sort((a, b) => new Date(b.last.created_at) - new Date(a.last.created_at));
+  return out;
+}
+function renderStatus() {
+  const mine = (S.st.get(S.me.id) || []).filter(stAlive);
+  const r = $('stMeRing'); r.innerHTML = ''; r.style.background = mine.length ? ringHTML(mine) : 'none';
+  r.appendChild(avSpan({ uid: S.me.id }, 'sm'));
+  if (!mine.length) r.insertAdjacentHTML('beforeend', '<i class="plus">+</i>');
+  $('stMeSub').textContent = mine.length ? `${mine.length} update${mine.length > 1 ? 's' : ''} · ${agoText(mine[mine.length - 1].created_at)}` : 'Tap to add an update';
+  const g = stGroups(); const rec = g.filter(x => x.unseen), seen = g.filter(x => !x.unseen);
+  for (const [box, h, arr] of [[$('stRecent'), $('stRecentH'), rec], [$('stSeen'), $('stSeenH'), seen]]) {
+    box.innerHTML = ''; h.hidden = !arr.length;
+    for (const x of arr) {
+      const b = document.createElement('button'); b.className = 'ci st-row'; b.dataset.uid = x.uid;
+      b.appendChild(ringEl(x.uid, x.list));
+      b.insertAdjacentHTML('beforeend', `<div class="mid"><div class="top"><span class="name">${esc(nameOf(x.uid))}</span></div><div class="bot"><span class="prev">${esc(agoText(x.last.created_at))}</span></div></div>`);
+      b.onclick = () => openViewer(g.map(y => y.uid), x.uid); box.appendChild(b);
+    }
+  }
+  $('stEmpty').hidden = g.length > 0;
+  $('statusDot').hidden = !rec.length;
+}
+setInterval(() => { if (S.me && S.tab === 'status') renderStatus(); }, 60000);
+
+/* tabs */
+function setTab(t) {
+  S.tab = t;
+  for (const b of document.querySelectorAll('#tabs .tab')) b.classList.toggle('on', b.dataset.tab === t);
+  const st = t === 'status';
+  $('statusPane').hidden = !st; $('chatList').hidden = st; document.querySelector('#list .search').hidden = st;
+  if (st) { $('emptyList').hidden = true; $('pushTip').hidden = true; } else { renderList(); renderPush(); }
+  $('listTitle').textContent = st ? 'Status' : 'Chats';
+  if (st) loadStatuses();
+}
+for (const b of document.querySelectorAll('#tabs .tab')) b.onclick = () => setTab(b.dataset.tab);
+
+/* text composer */
+function stApplyDraft() {
+  const d = S.stDraft, c = $('stText');
+  c.style.background = ST_BG[d.bg]; c.dataset.font = d.font; c.classList.toggle('dark', ST_DARK_TEXT.has(d.bg));
+  $('stBgDot').style.background = ST_BG[d.bg];
+  for (const x of document.querySelectorAll('#stSwatches button')) x.classList.toggle('on', x.dataset.bg === d.bg);
+  stFit($('stTextIn'));
+}
+function stFit(t) { const n = t.value.length; t.style.fontSize = (n < 40 ? 34 : n < 100 ? 28 : n < 200 ? 22 : 18) + 'px'; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * 0.6) + 'px'; }
+(function () {
+  const sw = $('stSwatches');
+  for (const k of Object.keys(ST_BG)) { const b = document.createElement('button'); b.dataset.bg = k; b.style.background = ST_BG[k]; b.setAttribute('aria-label', k); b.onclick = () => { S.stDraft.bg = k; stApplyDraft(); $('stTextIn').focus(); }; sw.appendChild(b); }
+})();
+$('stAddText').onclick = () => { $('stTextIn').value = ''; $('stText').hidden = false; stApplyDraft(); setTimeout(() => $('stTextIn').focus(), 50); };
+$('stTextX').onclick = () => { $('stText').hidden = true; };
+$('stFont').onclick = () => { const f = ST_FONTS; S.stDraft.font = f[(f.indexOf(S.stDraft.font) + 1) % f.length]; stApplyDraft(); };
+$('stBgBtn').onclick = () => { const k = Object.keys(ST_BG); S.stDraft.bg = k[(k.indexOf(S.stDraft.bg) + 1) % k.length]; stApplyDraft(); };
+$('stTextIn').addEventListener('input', e => stFit(e.target));
+$('stTextPost').onclick = async () => {
+  const body = $('stTextIn').value.trim(); if (!body) { toast('Write something first'); return; }
+  $('stTextPost').disabled = true;
+  const { error } = await sb.from('nc_statuses').insert({ kind: 'text', body, bg: S.stDraft.bg, font: S.stDraft.font });
+  $('stTextPost').disabled = false;
+  if (error) { toast("Couldn't post. " + errMsg(error)); return; }
+  $('stText').hidden = true; toast('Status posted ✨'); loadStatuses();
+};
+
+/* photo composer */
+let stBlob = null, stDim = null;
+$('stAddPhoto').onclick = () => $('stPhotoInput').click();
+$('stPhotoInput').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { const r = await shrink(f, 1600, 0.84); stBlob = r.blob; stDim = r; $('stPhotoImg').src = URL.createObjectURL(r.blob); $('stCapIn').value = ''; $('stPhoto').hidden = false; }
+  catch { toast("Couldn't read that photo."); }
+};
+$('stPhotoX').onclick = () => { $('stPhoto').hidden = true; stBlob = null; };
+$('stPhotoPost').onclick = async () => {
+  if (!stBlob) return; const btn = $('stPhotoPost'); btn.disabled = true;
+  const id = uuid(); const path = `status/${S.me.id}/${id}.jpg`;
+  const up = await sb.storage.from(BUCKET).upload(path, stBlob, { contentType: 'image/jpeg', upsert: false });
+  if (up.error) { btn.disabled = false; toast("Photo didn't upload. " + errMsg(up.error)); return; }
+  const cap = $('stCapIn').value.trim();
+  const { error } = await sb.from('nc_statuses').insert({ id, kind: 'image', body: cap || null, media_path: path, media_mime: 'image/jpeg', width: stDim.w, height: stDim.h });
+  btn.disabled = false;
+  if (error) { sb.storage.from(BUCKET).remove([path]); toast("Couldn't post. " + errMsg(error)); return; }
+  $('stPhoto').hidden = true; stBlob = null; toast('Status posted ✨'); loadStatuses();
+};
+$('stMeMain').onclick = () => { const mine = (S.st.get(S.me.id) || []).filter(stAlive); if (mine.length) openViewer([S.me.id], S.me.id); else $('stAddText').click(); };
+
+/* viewer */
+const V = { users: [], ui: 0, si: 0, t0: 0, el: 0, dur: 5000, paused: false, raf: 0 };
+function vList() { return (S.st.get(V.users[V.ui]) || []).filter(stAlive); }
+function openViewer(users, uid) {
+  V.users = users; V.ui = Math.max(0, users.indexOf(uid));
+  const l = vList(); const fu = l.findIndex(s => !S.stSeen.has(s.id)); V.si = uid === S.me.id || fu < 0 ? 0 : fu;
+  $('stView').hidden = false; $('stReplyIn').value = ''; showStatus();
+}
+function closeViewer() { cancelAnimationFrame(V.raf); $('stView').hidden = true; $('viewsSheet').hidden = true; $('stStage').innerHTML = ''; if (S.tab === 'status') renderStatus(); }
+async function showStatus() {
+  const l = vList(); const s = l[V.si]; if (!s) { closeViewer(); return; }
+  const uid = s.user_id, mine = uid === S.me.id;
+  $('stBars').innerHTML = l.map((x, i) => `<i><b style="width:${i < V.si ? 100 : 0}%"></b></i>`).join('');
+  avatarHTML($('stAv'), { uid, cls: 'sm' }); $('stWho').textContent = mine ? 'My status' : nameOf(uid); $('stWhen').textContent = agoText(s.created_at);
+  $('stDel').hidden = !mine; $('stViews').hidden = !mine; $('stReplyRow').hidden = mine;
+  if (mine) $('stViewsN').textContent = (S.stViews.get(s.id) || []).length;
+  const st = $('stStage'); st.innerHTML = ''; st.className = 'st-stage';
+  if (s.kind === 'text') {
+    st.classList.add('txt'); st.style.background = ST_BG[s.bg] || ST_BG.rose; st.dataset.font = s.font || 'serif'; st.classList.toggle('dark', ST_DARK_TEXT.has(s.bg));
+    const n = (s.body || '').length; st.innerHTML = `<p style="font-size:${n < 40 ? 34 : n < 100 ? 28 : n < 200 ? 22 : 18}px">${esc(s.body)}</p>`;
+    V.dur = Math.min(10000, 4500 + n * 35);
+  } else {
+    st.style.background = '#000'; st.classList.add('img');
+    st.innerHTML = `<img alt="">${s.body ? `<p class="cap">${esc(s.body)}</p>` : ''}`;
+    V.dur = 6500; V.paused = true;
+    const u = await signed(s.media_path); const im = st.querySelector('img');
+    if (!im) return; if (u) { im.onload = () => { V.paused = false; }; im.onerror = () => { V.paused = false; }; im.src = u; } else V.paused = false;
+  }
+  if (!mine && !S.stSeen.has(s.id)) { S.stSeen.add(s.id); sb.from('nc_status_views').upsert({ status_id: s.id }, { onConflict: 'status_id,viewer_id', ignoreDuplicates: true }).then(() => {}); }
+  V.el = 0; V.t0 = performance.now(); if (s.kind === 'text') V.paused = false; cancelAnimationFrame(V.raf); tickV();
+}
+function tickV() {
+  const now = performance.now(); if (!V.paused && $('viewsSheet').hidden && document.activeElement !== $('stReplyIn')) V.el += now - V.t0; V.t0 = now;
+  const bar = document.querySelectorAll('#stBars b')[V.si]; if (bar) bar.style.width = Math.min(100, V.el / V.dur * 100) + '%';
+  if (V.el >= V.dur) { nextStatus(); return; }
+  V.raf = requestAnimationFrame(tickV);
+}
+function nextStatus() { if (V.si < vList().length - 1) V.si++; else { V.ui++; V.si = 0; if (V.ui >= V.users.length) { closeViewer(); return; } const l = vList(); const fu = l.findIndex(s => !S.stSeen.has(s.id)); V.si = fu < 0 ? 0 : fu; } showStatus(); }
+function prevStatus() { if (V.si > 0) V.si--; else if (V.ui > 0) { V.ui--; V.si = Math.max(0, vList().length - 1); } showStatus(); }
+$('stClose').onclick = closeViewer;
+(function () {
+  const stg = $('stStage'); let d = null;
+  stg.addEventListener('pointerdown', e => { if (!$('viewsSheet').hidden) { $('viewsSheet').hidden = true; return; } d = { x: e.clientX, y: e.clientY, t: performance.now() }; V.paused = true; });
+  stg.addEventListener('pointerup', e => {
+    if (!d) return; const dt = performance.now() - d.t, dy = e.clientY - d.y; V.paused = false; V.t0 = performance.now();
+    if (dy > 90) { closeViewer(); d = null; return; }
+    if (dt < 280) { if (e.clientX < stg.getBoundingClientRect().width * 0.33) prevStatus(); else nextStatus(); }
+    d = null;
+  });
+  stg.addEventListener('pointercancel', () => { d = null; V.paused = false; });
+})();
+$('stDel').onclick = async () => {
+  const s = vList()[V.si]; if (!s || !confirm('Delete this status?')) return;
+  const { error } = await sb.from('nc_statuses').delete().eq('id', s.id);
+  if (error) { toast("Couldn't delete. " + errMsg(error)); return; }
+  if (s.media_path) sb.storage.from(BUCKET).remove([s.media_path]).then(() => {});
+  const l = S.st.get(S.me.id) || []; const i = l.findIndex(x => x.id === s.id); if (i >= 0) l.splice(i, 1);
+  toast('Status deleted'); if (!vList().length) closeViewer(); else { V.si = Math.min(V.si, vList().length - 1); showStatus(); }
+};
+$('stViews').onclick = () => {
+  const s = vList()[V.si]; const vs = (S.stViews.get(s.id) || []).slice().sort((a, b) => new Date(b.seen_at) - new Date(a.seen_at));
+  const box = $('viewsList'); box.innerHTML = vs.length ? '' : '<p class="muted">No views yet.</p>';
+  for (const v of vs) { const r = personRow(v.viewer_id, () => {}); r.querySelector('.prev').textContent = agoText(v.seen_at); box.appendChild(r); }
+  $('viewsSheet').hidden = false;
+};
+$('viewsSheet').querySelector('.grab').onclick = () => { $('viewsSheet').hidden = true; };
+async function replyToStatus(text) {
+  const s = vList()[V.si]; if (!s || !text) return;
+  const { data: cid, error } = await sb.rpc('nc_start_dm', { p_other: s.user_id }); if (error) { toast(errMsg(error)); return; }
+  if (!S.chats.has(cid)) await loadChats();
+  const m = { id: uuid(), chat_id: cid, sender_id: S.me.id, created_at: new Date().toISOString(), kind: 'text', body: text, status_quote: stPreview(s) };
+  const ok = await insertMsg(m); if (ok) { toast('Reply sent to ' + nameOf(s.user_id)); renderList(); }
+}
+$('stReplyForm').onsubmit = e => { e.preventDefault(); const t = $('stReplyIn').value.trim(); $('stReplyIn').value = ''; $('stReplyIn').blur(); replyToStatus(t); };
+for (const b of document.querySelectorAll('.st-reacts button')) b.onclick = () => { b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); replyToStatus(b.textContent); };
+function onStatusChange(p) {
+  if (p.table === 'nc_status_views') {
+    const v = p.new; const mine = (S.st.get(S.me.id) || []).some(x => x.id === v.status_id);
+    if (mine) { if (!S.stViews.has(v.status_id)) S.stViews.set(v.status_id, []); const a = S.stViews.get(v.status_id); if (!a.some(x => x.viewer_id === v.viewer_id)) a.push(v); if (!$('stView').hidden) { const s = vList()[V.si]; if (s?.id === v.status_id) $('stViewsN').textContent = a.length; } }
+    return;
+  }
+  clearTimeout(onStatusChange.t); onStatusChange.t = setTimeout(() => { if ($('stView').hidden) loadStatuses(); else loadStatuses().catch(() => {}); }, 400);
+}
+window.NC.loadStatuses = loadStatuses; window.NC.setTab = setTab;
 
 /* ---------- boot ---------- */
 window.NC.setSeal = setSeal; window.NC.S = S;
