@@ -8,7 +8,7 @@ if [ -d android ]; then
     grep -q "android.permission.$p\"" $M || sed -i "s#<uses-permission android:name=\"android.permission.INTERNET\" />#<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.$p\" />#" $M
   done
   G=android/app/build.gradle
-  sed -i "s/versionCode 1$/versionCode (System.getenv('VERSION_CODE') ?: '1').toInteger()/; s/versionName \"1.0\"$/versionName (System.getenv('VERSION_NAME') ?: '1.0')/" $G
+  sed -i "s/versionCode 1$/versionCode Integer.parseInt(System.getenv('VERSION_CODE') ?: '1')/; s/versionName \"1.0\"$/versionName System.getenv('VERSION_NAME') ?: '1.0'/" $G
   grep -n "RECORD_AUDIO\|CAMERA" $M; grep -n "versionCode\|versionName" $G
 fi
 if [ -d ios ]; then
