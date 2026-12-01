@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
-<link rel="stylesheet" href="app.css?v=20261201093517">
+<link rel="stylesheet" href="app.css?v=20261201122240">
 </head>
 <body>
 <div id="app">
@@ -49,6 +49,7 @@
       <button class="icon" id="newBtn" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.3z"/><path d="M12 8v6M9 11h6"/></svg></button>
     </header>
     <div class="search glass"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg><input id="listSearch" placeholder="Search" enterkeyhint="search"></div>
+    <div class="pushtip glass" id="pushTip" hidden><span class="bell">🔔</span><div><b>Turn on notifications</b><small>Know the moment a message or Coin Capsule lands.</small></div><button class="btn primary sm" id="pushTipOn">Turn on</button><button class="x" id="pushTipX" aria-label="Not now"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="chatList" class="scroll"></div>
     <div id="emptyList" class="empty" hidden>
       <span class="live"><img src="emblem.png" alt="" class="coin lg"></span>
@@ -117,11 +118,13 @@
     <label class="field"><span>Name</span><input id="meName" maxlength="40"></label>
     <label class="field"><span>About</span><input id="meAbout" maxlength="120"></label>
     <div class="muted" id="meEmail"></div>
+    <h4>Notifications</h4>
+    <div class="pushrow"><p class="muted" id="pushTxt"></p><button class="btn primary sm" id="pushBtn" hidden>Turn on</button><button class="btn ghost sm" id="pushOff" hidden>Turn off</button></div>
     <h4>Theme</h4>
     <div class="themes" id="themeGrid"></div>
     <button class="btn primary full" id="meSave">Save</button>
     <button class="btn full ghost" id="signOut">Sign out</button>
-    <p class="ver">Neska Chats v1.2 · build 20261201093517</p>
+    <p class="ver">Neska Chats v1.3 · build 20261201122240</p>
   </section>
 
   <section class="sheet glass" id="capSheet" hidden>
@@ -152,6 +155,6 @@
   <div id="toast" class="toast" hidden></div>
 </div>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=20261201093517"></script>
+<script src="app.js?v=20261201122240"></script>
 </body>
 </html>

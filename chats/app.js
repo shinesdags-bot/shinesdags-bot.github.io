@@ -129,7 +129,7 @@ async function start() {
     subscribe();
     sb.rpc('nc_mark_delivered').then(() => {});
     touch();
-    show('list');
+    show('list'); syncPush(false);
     const want = location.hash.match(/^#c=([0-9a-f-]{36})/); if (want && S.chats.has(want[1])) openChat(want[1], true);
   } catch (e) { console.error(e); toast(errMsg(e)); show('list'); }
 }
@@ -221,14 +221,14 @@ $('listSearch').oninput = renderList;
 /* ---------- chat view ---------- */
 async function openChat(id, fromHash) {
   const c = S.chats.get(id); if (!c) return;
-  setSeal(null); setReply(null); S.open = id; if (!fromHash) history.pushState({ c: id }, '', '#c=' + id);
+  setSeal(null); setReply(null); S.open = id; tellSW(); clearNotifs(id); if (!fromHash) history.pushState({ c: id }, '', '#c=' + id);
   $('msgsInner').innerHTML = ''; renderHeader(); show('chat');
   if (!S.msgs.has(id)) await loadMessages(id);
   renderMessages(true);
   markRead();
   if (!matchMedia('(pointer:coarse)').matches) $('msgInput').focus();
 }
-function closeChat() { setSeal(null); setReply(null); S.open = null; stopRecording(true); show('list'); renderList(); }
+function closeChat() { setSeal(null); setReply(null); S.open = null; tellSW(); stopRecording(true); show('list'); renderList(); }
 $('backBtn').onclick = () => { if (location.hash.startsWith('#c=')) history.back(); else closeChat(); };
 window.addEventListener('popstate', () => { const m = location.hash.match(/^#c=([0-9a-f-]{36})/); if (m) { if (S.open !== m[1]) openChat(m[1], true); } else if (S.open) closeChat(); });
 
@@ -705,7 +705,7 @@ $('avInput').onchange = async e => {
     S.profile.avatar_path = path; avatarHTML($('meAvBig'), { uid: S.me.id, cls: 'xl' }); avatarHTML($('meAv'), { uid: S.me.id, cls: 'sm' }); toast('Photo updated');
   } catch (err) { toast(errMsg(err)); }
 };
-$('signOut').onclick = async () => { closeSheets(); try { await S.pres?.untrack(); } catch {} await touch(); await sb.auth.signOut(); };
+$('signOut').onclick = async () => { closeSheets(); try { await S.pres?.untrack(); } catch {} await touch(); await dropPush(); await sb.auth.signOut(); };
 
 /* chat info */
 $('peerBtn').onclick = () => {
@@ -838,6 +838,57 @@ $('actDelete').onclick = async () => {
   if (paths.length) sb.storage.from(BUCKET).remove(paths).then(() => {});
   onMsgUpdate(data);
 };
+
+
+/* ---------- push notifications ---------- */
+const VAPID = 'BHQXjxmDQD5VEpzpSl53HUjjyBE1km6OusfJt3dWdBUCHbQRYzSSKWWspiVBhXiGwuztpxeTbyQFt97tkj9GBzM';
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+function b64u(s) { const p = '='.repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); }
+function tellSW() { navigator.serviceWorker?.controller?.postMessage({ openChat: document.hidden ? null : S.open }); }
+async function clearNotifs(chat) {
+  try { navigator.clearAppBadge?.(); const r = await navigator.serviceWorker?.getRegistration(); if (r) (await r.getNotifications(chat ? { tag: 'nc-' + chat } : {})).forEach(n => n.close()); } catch {}
+}
+document.addEventListener('visibilitychange', () => { tellSW(); if (!document.hidden) clearNotifs(S.open); });
+navigator.serviceWorker?.addEventListener('message', e => { const id = e.data?.openChat; if (id && S.chats.has(id) && S.open !== id) openChat(id); });
+function pushState() {
+  if (!pushOK()) return isIOS && !standalone ? 'install' : 'unsupported';
+  return Notification.permission; // default | granted | denied
+}
+async function syncPush(ask) {
+  renderPush(); const st = pushState();
+  if (st !== 'granted' && !(ask && st === 'default')) return false;
+  if (!ask && localStorage.getItem('nc-push-off') === '1') { S.pushOn = false; renderPush(); return false; }
+  if (ask) localStorage.removeItem('nc-push-off');
+  try {
+    if (ask && st === 'default') { const r = await Notification.requestPermission(); if (r !== 'granted') { renderPush(); return false; } }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID) }));
+    const j = sub.toJSON();
+    const { error } = await sb.rpc('nc_save_push', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_ua: navigator.userAgent });
+    if (error) throw error;
+    S.pushOn = true; renderPush(); if (ask) toast('Notifications are on 🔔'); return true;
+  } catch (e) { console.warn('push', e); S.pushOn = false; renderPush(); if (ask) toast("Couldn't turn on notifications. " + (e.message || '')); return false; }
+}
+async function dropPush() {
+  try { const reg = await navigator.serviceWorker?.getRegistration(); const sub = await reg?.pushManager?.getSubscription(); if (sub) { await sb.rpc('nc_drop_push', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); } } catch {}
+  S.pushOn = false;
+}
+function renderPush() {
+  const st = pushState(); const on = st === 'granted' && S.pushOn !== false;
+  const txt = { install: 'On iPhone, open Chats from your Home Screen (Share → Add to Home Screen) to get notifications.', unsupported: "This browser can't show notifications.", denied: 'Notifications are blocked. Turn them on in Settings → Notifications → Chats.', default: 'Get a buzz for new messages and Coin Capsules, even when Chats is closed.', granted: on ? 'On. New messages and capsule openings will buzz this device.' : 'Allowed, finishing setup…' }[st];
+  $('pushTxt').textContent = txt;
+  $('pushBtn').hidden = !(st === 'default' || (st === 'granted' && S.pushOn === false)); $('pushOff').hidden = !(st === 'granted' && S.pushOn === true);
+  if (st === 'granted' && S.pushOn === false) $('pushTxt').textContent = 'Off on this device.';
+  let dismissed = false; try { dismissed = localStorage.getItem('nc-push-tip') === '1'; } catch {}
+  $('pushTip').hidden = !(st === 'default' && !dismissed);
+}
+$('pushBtn').onclick = () => syncPush(true);
+$('pushTipOn').onclick = () => syncPush(true);
+$('pushTipX').onclick = () => { try { localStorage.setItem('nc-push-tip', '1'); } catch {} renderPush(); };
+$('pushOff').onclick = async () => { await dropPush(); localStorage.setItem('nc-push-off', '1'); renderPush(); };
+window.NC.syncPush = syncPush;
 
 /* ---------- boot ---------- */
 window.NC.setSeal = setSeal; window.NC.S = S;
