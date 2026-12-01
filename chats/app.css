@@ -398,3 +398,4 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .field i{font-style:normal;color:var(--text2);font-weight:400}
 .avail.ok{color:#8fe3b0}.avail.no{color:#ff9c9c}
 #pickUser{align-items:center;justify-content:center}
+#pickForm .btn{width:100%;margin-top:6px}
