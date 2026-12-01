@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
-<link rel="stylesheet" href="app.css?v=20261201133216">
+<link rel="stylesheet" href="app.css?v=20261201133533">
 </head>
 <body>
 <div id="app">
@@ -68,9 +68,9 @@
       <div class="st-empty" id="stEmpty" hidden><span class="live"><img src="emblem.png" alt="" class="coin"></span><p>No updates from your chats yet.<br>Share a moment. It disappears after 24 hours.</p></div>
     </div>
     <input type="file" id="stPhotoInput" accept="image/*" hidden>
-    <nav class="tabs glass" id="tabs">
-      <button class="tab on" data-tab="chats"><svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.3z"/></svg><span>Chats</span><i class="dot" id="chatsDot" hidden></i></button>
-      <button class="tab" data-tab="status"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="4"/></svg><span>Status</span><i class="dot" id="statusDot" hidden></i></button>
+    <nav class="navtabs glass" id="tabs">
+      <button class="navtab on" data-tab="chats"><svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19.3z"/></svg><span>Chats</span><i class="dot" id="chatsDot" hidden></i></button>
+      <button class="navtab" data-tab="status"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="4"/></svg><span>Status</span><i class="dot" id="statusDot" hidden></i></button>
     </nav>
   </section>
 
@@ -164,7 +164,7 @@
     <div class="themes" id="themeGrid"></div>
     <button class="btn primary full" id="meSave">Save</button>
     <button class="btn full ghost" id="signOut">Sign out</button>
-    <p class="ver">Neska Chats v1.4 · build 20261201133216</p>
+    <p class="ver">Neska Chats v1.4 · build 20261201133533</p>
   </section>
 
   <section class="sheet glass" id="capSheet" hidden>
@@ -195,6 +195,6 @@
   <div id="toast" class="toast" hidden></div>
 </div>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=20261201133216"></script>
+<script src="app.js?v=20261201133533"></script>
 </body>
 </html>

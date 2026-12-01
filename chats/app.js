@@ -976,16 +976,16 @@ function renderStatus() {
 setInterval(() => { if (S.me && S.tab === 'status') renderStatus(); }, 60000);
 
 /* tabs */
-function setTab(t) {
+function setMainTab(t) {
   S.tab = t;
-  for (const b of document.querySelectorAll('#tabs .tab')) b.classList.toggle('on', b.dataset.tab === t);
+  for (const b of document.querySelectorAll('#tabs .navtab')) b.classList.toggle('on', b.dataset.tab === t);
   const st = t === 'status';
   $('statusPane').hidden = !st; $('chatList').hidden = st; document.querySelector('#list .search').hidden = st;
   if (st) { $('emptyList').hidden = true; $('pushTip').hidden = true; } else { renderList(); renderPush(); }
   $('listTitle').textContent = st ? 'Status' : 'Chats';
   if (st) loadStatuses();
 }
-for (const b of document.querySelectorAll('#tabs .tab')) b.onclick = () => setTab(b.dataset.tab);
+for (const b of document.querySelectorAll('#tabs .navtab')) b.onclick = () => setMainTab(b.dataset.tab);
 
 /* text composer */
 function stApplyDraft() {
@@ -1119,7 +1119,7 @@ function onStatusChange(p) {
   }
   clearTimeout(onStatusChange.t); onStatusChange.t = setTimeout(() => { if ($('stView').hidden) loadStatuses(); else loadStatuses().catch(() => {}); }, 400);
 }
-window.NC.loadStatuses = loadStatuses; window.NC.setTab = setTab;
+window.NC.loadStatuses = loadStatuses; window.NC.setMainTab = setMainTab;
 
 /* ---------- boot ---------- */
 window.NC.setSeal = setSeal; window.NC.S = S;

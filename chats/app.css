@@ -311,12 +311,12 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 @keyframes ring{0%,80%,100%{transform:rotate(0)}84%{transform:rotate(14deg)}88%{transform:rotate(-12deg)}92%{transform:rotate(8deg)}96%{transform:rotate(-4deg)}}
 /* ---------- tabs ---------- */
 #list{padding-bottom:0}
-.tabs{position:absolute;left:12px;right:12px;bottom:calc(var(--sab) + 10px);z-index:4;display:flex;gap:6px;padding:6px;border-radius:24px;background:var(--glass2);box-shadow:0 10px 30px rgba(0,0,0,.28)}
-.tab{position:relative;flex:1;display:flex;align-items:center;justify-content:center;gap:7px;padding:10px 0;border-radius:18px;color:var(--text2);font-weight:600;font-size:14.5px;transition:background .25s,color .25s}
-.tab svg{width:22px;height:22px}
-.tab.on{color:var(--on-acc);background:linear-gradient(135deg,var(--gold),var(--rose));box-shadow:0 6px 18px rgba(var(--acc2-rgb),.35)}
-.tab .dot{position:absolute;top:8px;right:calc(50% - 44px);width:9px;height:9px;border-radius:50%;background:var(--rose);box-shadow:0 0 0 2px var(--bg),0 0 10px var(--rose)}
-.tab.on .dot{background:var(--on-acc)}
+.navtabs{position:absolute;left:12px;right:12px;bottom:calc(var(--sab) + 10px);z-index:4;display:flex;gap:6px;padding:6px;border-radius:24px;background:var(--glass2);box-shadow:0 10px 30px rgba(0,0,0,.28)}
+.navtab{position:relative;flex:1;display:flex;align-items:center;justify-content:center;gap:7px;padding:10px 0;border-radius:18px;color:var(--text2);font-weight:600;font-size:14.5px;transition:background .25s,color .25s}
+.navtab svg{width:22px;height:22px}
+.navtab.on{color:var(--on-acc);background:linear-gradient(135deg,var(--gold),var(--rose));box-shadow:0 6px 18px rgba(var(--acc2-rgb),.35)}
+.navtab .dot{position:absolute;top:8px;right:calc(50% - 44px);width:9px;height:9px;border-radius:50%;background:var(--rose);box-shadow:0 0 0 2px var(--bg),0 0 10px var(--rose)}
+.navtab.on .dot{background:var(--on-acc)}
 #chatList,#statusPane{padding-bottom:calc(var(--sab) + 86px)}
 /* ---------- status list ---------- */
 #statusPane{padding-top:6px}
@@ -388,5 +388,5 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .st-stage.img{padding:calc(var(--sat) + 64px) 0 calc(var(--sab) + 130px)}
 .st-stage.img .cap{bottom:calc(var(--sab) + 130px)}
 .st-foot{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.35))}
-.tab .dot{top:7px;right:14px}
+.navtab .dot{top:7px;right:14px}
 .st-top{padding-left:max(14px, env(safe-area-inset-left))}
