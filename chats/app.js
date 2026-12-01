@@ -869,7 +869,7 @@ async function syncPush(ask) {
     const { error } = await sb.rpc('nc_save_push', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_ua: navigator.userAgent });
     if (error) throw error;
     S.pushOn = true; renderPush(); if (ask) toast('Notifications are on 🔔'); return true;
-  } catch (e) { console.warn('push', e); S.pushOn = false; renderPush(); if (ask) toast("Couldn't turn on notifications. " + (e.message || '')); return false; }
+  } catch (e) { console.warn('push', e); S.pushOn = false; renderPush(); $('pushTxt').textContent = "Couldn't set up notifications here. Try again from the Home Screen app."; if (ask) toast("Couldn't turn on notifications. " + (e.message || '')); return false; }
 }
 async function dropPush() {
   try { const reg = await navigator.serviceWorker?.getRegistration(); const sub = await reg?.pushManager?.getSubscription(); if (sub) { await sb.rpc('nc_drop_push', { p_endpoint: sub.endpoint }); await sub.unsubscribe(); } } catch {}
