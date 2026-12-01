@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
-<link rel="stylesheet" href="app.css?v=20261201133533">
+<link rel="stylesheet" href="app.css?v=20261201194731">
 </head>
 <body>
 <div id="app">
@@ -28,16 +28,28 @@
     <div class="auth-card glass">
       <span class="live"><img src="emblem.png" alt="Neska Chats" class="coin"></span>
       <h1>Neska <span>Chats</span></h1>
-      <p class="sub" id="authSub">Sign in with your email to chat with friends.</p>
+      <p class="sub" id="authSub">Chat with friends. Your email stays private.</p>
       <form id="authForm" autocomplete="on">
         <label class="field" id="nameField" hidden><span>Your name</span><input id="authName" name="name" autocomplete="name" maxlength="40" placeholder="e.g. Dags"></label>
-        <label class="field"><span>Email</span><input id="authEmail" name="email" type="email" autocomplete="email" inputmode="email" required placeholder="you@example.com"></label>
+        <label class="field" id="userField" hidden><span>Username</span><div class="at-in"><b>@</b><input id="authUser" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="20" placeholder="dags"></div><small class="avail" id="userAvail"></small></label>
+        <label class="field" id="loginField"><span>Username or email</span><input id="authEmail" name="login" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="@dags"></label>
         <label class="field"><span>Password</span><input id="authPass" name="password" type="password" autocomplete="current-password" required minlength="6" placeholder="At least 6 characters"></label>
+        <label class="field" id="mailField" hidden><span>Email <i>(optional)</i></span><input id="authMail" type="email" inputmode="email" autocomplete="email" placeholder="For account recovery only"><small>Never shown to anyone.</small></label>
         <div class="err" id="authErr" role="alert"></div>
         <button class="btn primary" id="authBtn" type="submit">Sign in</button>
       </form>
       <button class="link" id="authSwitch" type="button">New here? Create an account</button>
       <p class="hint">Your Neska account works here too.</p>
+    </div>
+  </section>
+
+  <section id="pickUser" class="screen">
+    <div class="auth-card glass">
+      <span class="live"><img src="emblem.png" alt="" class="coin"></span>
+      <h1>Pick your <span>@username</span></h1>
+      <p class="sub">Friends find you by this. Your email stays private.</p>
+      <form id="pickForm"><label class="field"><span>Username</span><div class="at-in"><b>@</b><input id="pickIn" maxlength="20" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="dags"></div><small class="avail" id="pickAvail"></small></label>
+      <div class="err" id="pickErr" role="alert"></div><button class="btn primary">Continue</button></form>
     </div>
   </section>
 
@@ -132,14 +144,14 @@
     <div class="grab"></div>
     <div class="tabs"><button class="tab on" data-tab="dm">New chat</button><button class="tab" data-tab="group">New group</button></div>
     <div class="pane" id="paneDm">
-      <form id="dmForm" class="inline"><input id="dmEmail" type="email" inputmode="email" placeholder="Friend's email" required autocomplete="off"><button class="btn primary sm">Chat</button></form>
+      <form id="dmForm" class="inline"><input id="dmEmail" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="@username" required autocomplete="off"><button class="btn primary sm">Chat</button></form>
       <div class="err" id="dmErr"></div>
       <h4>People you chat with</h4>
       <div id="contacts" class="people"></div>
     </div>
     <div class="pane" id="paneGroup" hidden>
       <input id="groupName" placeholder="Group name" maxlength="50" class="full">
-      <form id="gAddForm" class="inline"><input id="gEmail" type="email" inputmode="email" placeholder="Add by email" autocomplete="off"><button class="btn sm">Add</button></form>
+      <form id="gAddForm" class="inline"><input id="gEmail" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Add by @username" autocomplete="off"><button class="btn sm">Add</button></form>
       <div class="err" id="gErr"></div>
       <div id="gChosen" class="chips"></div>
       <h4>People you chat with</h4>
@@ -157,6 +169,7 @@
     </div>
     <label class="field"><span>Name</span><input id="meName" maxlength="40"></label>
     <label class="field"><span>About</span><input id="meAbout" maxlength="120"></label>
+    <label class="field"><span>Username</span><div class="at-in"><b>@</b><input id="meUser" maxlength="20" autocapitalize="none" autocorrect="off" spellcheck="false"></div></label>
     <div class="muted" id="meEmail"></div>
     <h4>Notifications</h4>
     <div class="pushrow"><p class="muted" id="pushTxt"></p><button class="btn primary sm" id="pushBtn" hidden>Turn on</button><button class="btn ghost sm" id="pushOff" hidden>Turn off</button></div>
@@ -164,7 +177,7 @@
     <div class="themes" id="themeGrid"></div>
     <button class="btn primary full" id="meSave">Save</button>
     <button class="btn full ghost" id="signOut">Sign out</button>
-    <p class="ver">Neska Chats v1.4 · build 20261201133533</p>
+    <p class="ver">Neska Chats v1.4 · build 20261201194731</p>
   </section>
 
   <section class="sheet glass" id="capSheet" hidden>
@@ -195,6 +208,6 @@
   <div id="toast" class="toast" hidden></div>
 </div>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=20261201133533"></script>
+<script src="app.js?v=20261201194731"></script>
 </body>
 </html>

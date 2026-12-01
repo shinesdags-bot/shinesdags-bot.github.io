@@ -1,6 +1,6 @@
 // Neska Chats service worker (scope /chats/)
-const V = 'nc-20261201133533';
-const SHELL = ['./', './index.html', './app.css?v=20261201133533', './app.js?v=20261201133533', './vendor/supabase.js', './emblem.png', './icon-192.png', './manifest.webmanifest'];
+const V = 'nc-20261201194731';
+const SHELL = ['./', './index.html', './app.css?v=20261201194731', './app.js?v=20261201194731', './vendor/supabase.js', './emblem.png', './icon-192.png', './manifest.webmanifest'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('nc-') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

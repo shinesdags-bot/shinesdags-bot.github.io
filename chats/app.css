@@ -98,7 +98,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .brand,h1{font-weight:700;letter-spacing:.2px}
 .brand{font-size:24px} .brand span,h1 span{background:linear-gradient(90deg,var(--gold),var(--rose));-webkit-background-clip:text;background-clip:text;color:transparent}
 /* auth */
-#auth{align-items:center;justify-content:center;padding:calc(var(--sat) + 20px) 20px calc(var(--sab) + 20px);overflow:auto}
+#auth,#pickUser{align-items:center;justify-content:center;padding:calc(var(--sat) + 20px) 20px calc(var(--sab) + 20px);overflow:auto}
 .auth-card{width:100%;max-width:380px;border-radius:28px;padding:28px 22px 22px;text-align:center;background:var(--glass2)}
 .auth-card h1{margin:12px 0 4px;font-size:28px}
 .sub{color:var(--text2);margin:0 0 18px;font-size:15px}
@@ -390,3 +390,11 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .st-foot{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(transparent,rgba(0,0,0,.35))}
 .navtab .dot{top:7px;right:14px}
 .st-top{padding-left:max(14px, env(safe-area-inset-left))}
+/* ---------- usernames ---------- */
+.at-in{display:flex;align-items:center;gap:2px;border-radius:14px;background:rgba(var(--ink-rgb),.06);border:1px solid var(--line2);padding-left:12px}
+.at-in b{color:var(--gold);font-weight:700}
+.at-in input{flex:1;min-width:0;border:0!important;background:none!important;box-shadow:none!important;padding-left:2px!important}
+.field small{display:block;margin-top:5px;font-size:12.5px;color:var(--text2)}
+.field i{font-style:normal;color:var(--text2);font-weight:400}
+.avail.ok{color:#8fe3b0}.avail.no{color:#ff9c9c}
+#pickUser{align-items:center;justify-content:center}

@@ -44,7 +44,7 @@ const S = {
 function toast(t, ms = 2600) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, ms); }
 function show(id) { for (const s of document.querySelectorAll('.screen')) s.classList.toggle('show', s.id === id); }
 function initials(n) { n = (n || '?').trim(); let p = n.split(/\s+/); const w = p.filter(x => /^\p{L}/u.test(x)); if (w.length) p = w; return ((p[0]?.[0] || '') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase() || '?'; }
-function nameOf(uid) { if (uid === S.me?.id) return 'You'; const p = S.profiles.get(uid); return p?.display_name || p?.email?.split('@')[0] || 'Someone'; }
+function nameOf(uid) { if (uid === S.me?.id) return 'You'; const p = S.profiles.get(uid); return p?.display_name || (p?.username ? '@' + p.username : '') || 'Someone'; }
 function colorOf(uid) { let h = 0; for (const c of uid || '') h = (h * 31 + c.charCodeAt(0)) >>> 0; return NAME_COLORS[h % NAME_COLORS.length]; }
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 function hm(d) { return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
@@ -57,14 +57,14 @@ function lastSeenText(uid) {
   return 'last seen ' + (l === 'Today' ? 'today' : l === 'Yesterday' ? 'yesterday' : l) + ' at ' + hm(d);
 }
 function fmtDur(ms) { const s = Math.max(0, Math.round((ms || 0) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
-function errMsg(e) { const m = e?.message || String(e || 'Something went wrong'); if (/invalid login/i.test(m)) return 'Wrong email or password.'; if (/already registered|already exists/i.test(m)) return 'That email already has an account. Sign in instead.'; if (/fetch|network/i.test(m)) return "Can't reach the server. Check your connection."; return m.charAt(0).toUpperCase() + m.slice(1); }
+function errMsg(e) { const m = e?.message || String(e || 'Something went wrong'); if (/invalid login/i.test(m)) return 'Wrong username or password.'; if (/already registered|already exists/i.test(m)) return 'That email already has an account. Sign in instead.'; if (/fetch|network/i.test(m)) return "Can't reach the server. Check your connection."; return m.charAt(0).toUpperCase() + m.slice(1); }
 
 function avatarHTML(el, { uid, chat, cls = '' } = {}) {
   let label = '?', path = null, grp = false, on = false;
   if (chat) {
     if (chat.is_group) { label = initials(chat.title); path = chat.avatar_path; grp = true; }
     else { const o = otherOf(chat); label = initials(nameOf(o)); path = S.profiles.get(o)?.avatar_path; on = S.online.has(o); }
-  } else if (uid) { const p = S.profiles.get(uid) || (uid === S.me?.id ? S.profile : null); label = initials(p?.display_name || p?.email); path = p?.avatar_path; on = uid !== S.me?.id && S.online.has(uid); }
+  } else if (uid) { const p = S.profiles.get(uid) || (uid === S.me?.id ? S.profile : null); label = initials(p?.display_name || p?.username); path = p?.avatar_path; on = uid !== S.me?.id && S.online.has(uid); }
   el.className = 'av ' + cls + (grp ? ' grp' : '');
   el.style.backgroundImage = ''; el.innerHTML = path ? '' : esc(label);
   if (path) signed(path).then(u => { if (u) el.style.backgroundImage = `url("${u}")`; else el.textContent = label; });
@@ -91,23 +91,57 @@ window.addEventListener('resize', fitVH); fitVH();
 
 /* ---------- auth ---------- */
 let creating = false;
-function setAuthMode(c) { creating = c; $('nameField').hidden = !c; $('authBtn').textContent = c ? 'Create account' : 'Sign in'; $('authSwitch').textContent = c ? 'Have an account? Sign in' : 'New here? Create an account'; $('authPass').autocomplete = c ? 'new-password' : 'current-password'; $('authErr').textContent = ''; }
+const USER_RE = /^[a-z0-9_.]{3,20}$/;
+const cleanUser = v => v.trim().toLowerCase().replace(/^@+/, '');
+const userOk = u => USER_RE.test(u) && !/^[._]|[._]$/.test(u);
+const SYNTH = '@u.neska.invalid';
+function setAuthMode(c) {
+  creating = c; $('nameField').hidden = !c; $('userField').hidden = !c; $('mailField').hidden = !c; $('loginField').hidden = c;
+  $('authEmail').required = !c; $('authUser').required = c;
+  $('authBtn').textContent = c ? 'Create account' : 'Sign in'; $('authSwitch').textContent = c ? 'Have an account? Sign in' : 'New here? Create an account';
+  $('authPass').autocomplete = c ? 'new-password' : 'current-password'; $('authErr').textContent = '';
+}
 $('authSwitch').onclick = () => setAuthMode(!creating);
+function watchAvail(inp, out, selfOk) {
+  let t; inp.addEventListener('input', () => {
+    const u = cleanUser(inp.value); if (inp.value !== u && !inp.value.startsWith('@')) inp.value = u;
+    clearTimeout(t); out.className = 'avail'; out.textContent = '';
+    if (!u) return; if (!userOk(u)) { out.className = 'avail no'; out.textContent = '3 to 20 letters, numbers, dots or underscores'; return; }
+    if (selfOk && selfOk() === u) return;
+    t = setTimeout(async () => { const { data } = await sb.rpc('nc_username_free', { p_name: u }); if (cleanUser(inp.value) !== u) return; out.className = 'avail ' + (data ? 'ok' : 'no'); out.textContent = data ? '@' + u + ' is free ✓' : '@' + u + ' is taken'; }, 350);
+  });
+}
+watchAvail($('authUser'), $('userAvail'));
+async function signInUser(login, password) {
+  if (login.includes('@') && !login.startsWith('@')) { const { error } = await sb.auth.signInWithPassword({ email: login.toLowerCase(), password }); if (error) throw error; return; }
+  const u = cleanUser(login); if (!userOk(u)) throw new Error('Wrong username or password.');
+  const first = await sb.auth.signInWithPassword({ email: u + SYNTH, password }); if (!first.error) return;
+  const r = await fetch(SB_URL + '/functions/v1/nc-login', { method: 'POST', headers: { 'content-type': 'application/json', apikey: SB_KEY }, body: JSON.stringify({ username: u, password }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok || !j.access_token) throw new Error(j.error || 'Wrong username or password.');
+  const { error } = await sb.auth.setSession({ access_token: j.access_token, refresh_token: j.refresh_token }); if (error) throw error;
+}
 $('authForm').onsubmit = async e => {
   e.preventDefault(); const btn = $('authBtn'); btn.disabled = true; $('authErr').textContent = '';
-  const email = $('authEmail').value.trim().toLowerCase(), password = $('authPass').value;
+  const password = $('authPass').value;
   try {
     if (creating) {
-      const name = $('authName').value.trim();
-      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name } } });
+      const name = $('authName').value.trim(), u = cleanUser($('authUser').value), mail = $('authMail').value.trim().toLowerCase();
+      if (!userOk(u)) throw new Error('Pick a username: 3 to 20 letters, numbers, dots or underscores.');
+      const { data: free } = await sb.rpc('nc_username_free', { p_name: u }); if (!free) throw new Error('@' + u + ' is taken. Try another.');
+      const email = mail || u + SYNTH;
+      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name, username: u } } });
       if (error) throw error;
-      if (!data.session) { const r = await sb.auth.signInWithPassword({ email, password }); if (r.error) throw new Error('Account created. Check your email to confirm it, then sign in.'); }
-      if (name) S.pendingName = name;
-    } else {
-      const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw error;
-    }
-  } catch (err) { $('authErr').textContent = errMsg(err); }
+      if (!data.session) { const r = await sb.auth.signInWithPassword({ email, password }); if (r.error) throw new Error('Account created. Sign in to continue.'); }
+      if (name) S.pendingName = name; S.pendingUser = u;
+    } else await signInUser($('authEmail').value.trim(), password);
+  } catch (err) { $('authErr').textContent = /already registered|already exists/i.test(err?.message || '') ? 'That email already has an account. Sign in instead.' : errMsg(err); }
   btn.disabled = false;
+};
+watchAvail($('pickIn'), $('pickAvail'));
+$('pickForm').onsubmit = async e => {
+  e.preventDefault(); $('pickErr').textContent = '';
+  const { data, error } = await sb.rpc('nc_set_username', { p_name: $('pickIn').value }); if (error) { $('pickErr').textContent = errMsg(error); return; }
+  S.profile.username = data; S.pickDone?.();
 };
 
 let booted = false;
@@ -120,10 +154,13 @@ sb.auth.onAuthStateChange((ev, session) => {
 async function start() {
   show('splash');
   try {
-    let { data: prof } = await sb.from('nc_profiles').select('*').eq('id', S.me.id).maybeSingle();
-    if (!prof) { await sb.from('nc_profiles').insert({ id: S.me.id, email: S.me.email.toLowerCase(), display_name: S.pendingName || S.me.email.split('@')[0] }); ({ data: prof } = await sb.from('nc_profiles').select('*').eq('id', S.me.id).maybeSingle()); }
+    const PCOLS = 'id,username,display_name,avatar_path,about,last_seen';
+    let { data: prof } = await sb.from('nc_profiles').select(PCOLS).eq('id', S.me.id).maybeSingle();
+    if (!prof) { await sb.from('nc_profiles').insert({ id: S.me.id, email: S.me.email.toLowerCase(), display_name: S.pendingName || S.me.email.split('@')[0] }); ({ data: prof } = await sb.from('nc_profiles').select(PCOLS).eq('id', S.me.id).maybeSingle()); }
     else if (S.pendingName && prof.display_name !== S.pendingName) { await sb.from('nc_profiles').update({ display_name: S.pendingName }).eq('id', S.me.id); prof.display_name = S.pendingName; }
-    S.pendingName = null; S.profile = prof; S.profiles.set(prof.id, prof);
+    if (S.pendingUser && !prof.username) { const { data: u } = await sb.rpc('nc_set_username', { p_name: S.pendingUser }); if (u) prof.username = u; }
+    S.pendingName = null; S.pendingUser = null; S.profile = prof; S.profiles.set(prof.id, prof);
+    if (!prof.username) { $('pickIn').value = ''; $('pickAvail').textContent = ''; show('pickUser'); await new Promise(res => { S.pickDone = res; }); S.pickDone = null; show('splash'); }
     avatarHTML($('meAv'), { uid: S.me.id, cls: 'sm' });
     await loadChats();
     subscribe();
@@ -155,7 +192,7 @@ async function loadChats() {
 }
 async function loadProfiles(ids) {
   ids = ids.filter(Boolean); if (!ids.length) return;
-  const { data } = await sb.from('nc_profiles').select('id,email,display_name,avatar_path,about,last_seen').in('id', ids);
+  const { data } = await sb.from('nc_profiles').select('id,username,display_name,avatar_path,about,last_seen').in('id', ids);
   for (const p of data || []) S.profiles.set(p.id, p);
 }
 async function loadPreview(c) {
@@ -647,7 +684,7 @@ function contacts() { const set = new Map(); for (const c of S.chats.values()) f
 function personRow(uid, onClick, selectable) {
   const p = S.profiles.get(uid); const b = document.createElement('button'); b.className = 'ci' + (selectable && S.chosen.has(uid) ? ' sel' : '');
   b.appendChild(avSpan({ uid }, 'sm'));
-  b.insertAdjacentHTML('beforeend', `<div class="mid"><div class="top"><span class="name">${esc(nameOf(uid))}</span>${selectable ? `<span class="chk">${S.chosen.has(uid) ? ICON.check : ''}</span>` : ''}</div><div class="bot"><span class="prev">${esc(p?.about || p?.email || '')}</span></div></div>`);
+  b.insertAdjacentHTML('beforeend', `<div class="mid"><div class="top"><span class="name">${esc(nameOf(uid))}</span>${selectable ? `<span class="chk">${S.chosen.has(uid) ? ICON.check : ''}</span>` : ''}</div><div class="bot"><span class="prev">${esc(p?.about || (p?.username ? '@' + p.username : ''))}</span></div></div>`);
   b.onclick = onClick; return b;
 }
 function openNew(tab = 'dm') {
@@ -657,19 +694,20 @@ function openNew(tab = 'dm') {
 function setTab(t) { for (const b of document.querySelectorAll('.tab')) b.classList.toggle('on', b.dataset.tab === t); $('paneDm').hidden = t !== 'dm'; $('paneGroup').hidden = t !== 'group'; t === 'dm' ? renderContacts() : renderGroupPick(); }
 for (const b of document.querySelectorAll('.tab')) b.onclick = () => setTab(b.dataset.tab);
 $('newBtn').onclick = () => openNew(); $('emptyNew').onclick = () => openNew();
-function renderContacts() { const box = $('contacts'); box.innerHTML = ''; const cs = contacts(); if (!cs.length) box.innerHTML = '<p class="muted">No one yet. Add a friend by their email.</p>'; for (const [u] of cs) box.appendChild(personRow(u, () => startDm(u))); }
+function renderContacts() { const box = $('contacts'); box.innerHTML = ''; const cs = contacts(); if (!cs.length) box.innerHTML = '<p class="muted">No one yet. Add a friend by their @username.</p>'; for (const [u] of cs) box.appendChild(personRow(u, () => startDm(u))); }
 function renderGroupPick() {
   const box = $('gContacts'); box.innerHTML = ''; const cs = contacts();
   const extra = [...S.chosen.keys()].filter(u => !cs.some(([x]) => x === u));
   for (const u of [...extra, ...cs.map(([x]) => x)]) box.appendChild(personRow(u, () => { S.chosen.has(u) ? S.chosen.delete(u) : S.chosen.set(u, true); renderGroupPick(); }, true));
-  if (!box.children.length) box.innerHTML = '<p class="muted">Add people by email above.</p>';
+  if (!box.children.length) box.innerHTML = '<p class="muted">Add people by @username above.</p>';
   $('gChosen').innerHTML = [...S.chosen.keys()].map(u => `<span class="chip">${esc(nameOf(u))}</span>`).join('');
 }
-async function findByEmail(email) {
-  email = email.trim().toLowerCase(); if (!email) throw new Error('Type an email.');
-  if (email === S.me.email.toLowerCase()) throw new Error("That's you.");
-  const { data, error } = await sb.rpc('nc_find_user', { p_email: email }); if (error) throw error;
-  const p = data?.[0]; if (!p) throw new Error('No Neska account uses that email yet. Ask them to sign up first.');
+async function findByEmail(q) {
+  q = q.trim(); if (!q) throw new Error('Type a @username.');
+  const isMail = q.includes('@') && !q.startsWith('@');
+  const me = cleanUser(q); if (!isMail && me === S.profile?.username || isMail && q.toLowerCase() === S.me.email.toLowerCase()) throw new Error("That's you.");
+  const { data, error } = await sb.rpc('nc_find_user', { p_query: q }); if (error) throw error;
+  const p = data?.[0]; if (!p) throw new Error(isMail ? 'No Neska account matches that.' : 'No one has @' + me + ' yet. Check the spelling.');
   S.profiles.set(p.id, { ...S.profiles.get(p.id), ...p }); return p;
 }
 $('dmForm').onsubmit = async e => { e.preventDefault(); $('dmErr').textContent = ''; try { const p = await findByEmail($('dmEmail').value); await startDm(p.id); } catch (err) { $('dmErr').textContent = errMsg(err); } };
@@ -691,9 +729,11 @@ $('gCreate').onclick = async () => {
 };
 
 /* ---------- profile ---------- */
-$('meBtn').onclick = () => { const p = S.profile; $('meName').value = p?.display_name || ''; $('meAbout').value = p?.about || ''; $('meEmail').textContent = S.me.email; avatarHTML($('meAvBig'), { uid: S.me.id, cls: 'xl' }); openSheet('meSheet'); };
+$('meBtn').onclick = () => { const p = S.profile; $('meName').value = p?.display_name || ''; $('meAbout').value = p?.about || ''; $('meUser').value = p?.username || ''; $('meEmail').textContent = S.me.email.endsWith(SYNTH) ? 'Signed in with @' + (p?.username || '') + '. No email on this account.' : S.me.email + ' · private, only you see this'; avatarHTML($('meAvBig'), { uid: S.me.id, cls: 'xl' }); openSheet('meSheet'); };
 $('meSave').onclick = async () => {
-  const display_name = $('meName').value.trim() || S.me.email.split('@')[0], about = $('meAbout').value.trim();
+  const display_name = $('meName').value.trim() || S.profile?.username || 'Me', about = $('meAbout').value.trim();
+  const nu = cleanUser($('meUser').value);
+  if (nu && nu !== S.profile?.username) { const { data, error } = await sb.rpc('nc_set_username', { p_name: nu }); if (error) { toast(errMsg(error)); return; } S.profile.username = data; }
   const { error } = await sb.from('nc_profiles').update({ display_name, about }).eq('id', S.me.id);
   if (error) { toast(errMsg(error)); return; }
   Object.assign(S.profile, { display_name, about }); closeSheets(); toast('Saved');
@@ -721,7 +761,7 @@ $('peerBtn').onclick = () => {
     const box = document.createElement('div'); box.className = 'people';
     for (const u of c.members.keys()) box.appendChild(personRow(u, () => { if (u !== S.me.id) { closeSheets(); startDm(u); } }));
     body.appendChild(box);
-    const add = document.createElement('form'); add.className = 'inline'; add.innerHTML = '<input type="email" inputmode="email" placeholder="Add member by email" autocomplete="off"><button class="btn sm">Add</button>';
+    const add = document.createElement('form'); add.className = 'inline'; add.innerHTML = '<input autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Add member by @username" autocomplete="off"><button class="btn sm">Add</button>';
     add.onsubmit = async e => { e.preventDefault(); try { const p = await findByEmail(add.querySelector('input').value); const { error } = await sb.rpc('nc_add_members', { p_chat: c.id, p_members: [p.id] }); if (error) throw error; c.members.set(p.id, { chat_id: c.id, user_id: p.id, last_read_at: new Date(0).toISOString(), last_delivered_at: new Date(0).toISOString() }); closeSheets(); toast(nameOf(p.id) + ' added'); renderHeader(); } catch (err) { toast(errMsg(err)); } };
     body.appendChild(add);
     const leave = document.createElement('button'); leave.className = 'btn full ghost'; leave.style.color = '#ff9c9c'; leave.textContent = 'Leave group';
@@ -730,7 +770,7 @@ $('peerBtn').onclick = () => {
   } else {
     const o = otherOf(c); const p = S.profiles.get(o);
     $('infoSub').textContent = lastSeenText(o);
-    body.innerHTML = `<div class="field"><span>About</span><div>${esc(p?.about || '')}</div></div><div class="field"><span>Email</span><div>${esc(p?.email || '')}</div></div>`;
+    body.innerHTML = `<div class="field"><span>About</span><div>${esc(p?.about || '')}</div></div><div class="field"><span>Username</span><div>${p?.username ? '@' + esc(p.username) : ''}</div></div>`;
   }
   openSheet('infoSheet');
 };
