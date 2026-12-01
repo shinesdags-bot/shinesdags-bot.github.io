@@ -1,0 +1,12 @@
+{
+  "appId": "io.github.shinesdagsbot.neskachats",
+  "appName": "Neska Chats",
+  "webDir": "www",
+  "server": {
+    "url": "https://shinesdags-bot.github.io/chats/",
+    "allowNavigation": ["shinesdags-bot.github.io", "*.supabase.co"],
+    "errorPath": "offline.html"
+  },
+  "android": { "backgroundColor": "#1a0f1f" },
+  "ios": { "backgroundColor": "#1a0f1f", "contentInset": "never" }
+}
