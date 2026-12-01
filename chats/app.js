@@ -921,7 +921,7 @@ async function loadStatuses() {
     sb.from('nc_statuses').select('*').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: true }),
     sb.from('nc_status_views').select('status_id,viewer_id,seen_at'),
   ]);
-  S.st.clear(); S.stSeen.clear(); S.stViews.clear();
+  S.st.clear(); S.stViews.clear(); // keep local seen ids: a view upsert may still be in flight
   for (const r of rows || []) { if (!S.st.has(r.user_id)) S.st.set(r.user_id, []); S.st.get(r.user_id).push(r); }
   const mine = new Set((S.st.get(S.me.id) || []).map(x => x.id));
   for (const v of views || []) {
