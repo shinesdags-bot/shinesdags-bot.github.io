@@ -399,3 +399,45 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .avail.ok{color:#8fe3b0}.avail.no{color:#ff9c9c}
 #pickUser{align-items:center;justify-content:center}
 #pickForm .btn{width:100%;margin-top:6px}
+/* ---------- voice calls (v1.6) ---------- */
+.callview{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(var(--sat) + 18px) 24px calc(var(--sab) + 34px);background:radial-gradient(120% 80% at 50% 0%,rgba(var(--acc2-rgb),.35),transparent 60%),radial-gradient(90% 60% at 50% 100%,rgba(var(--acc-rgb),.22),transparent 70%),var(--bg);color:var(--text);overflow:hidden;animation:cvIn .28s ease}
+@keyframes cvIn{from{opacity:0;transform:scale(1.03)}to{opacity:1;transform:none}}
+.cv-bg{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(40px) saturate(140%);opacity:.35;z-index:-1}
+.cv-top{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2);letter-spacing:.02em}
+.cv-coin{width:22px;height:22px;filter:drop-shadow(0 0 6px rgba(var(--acc-rgb),.5))}
+.cv-mid{display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:-6vh}
+.cv-ring{position:relative;padding:10px;border-radius:50%;background:conic-gradient(from 210deg,var(--gold),var(--rose),#fff6ef,var(--gold2),var(--gold));box-shadow:0 0 40px rgba(var(--acc-rgb),.35);margin-bottom:18px}
+.cv-ring::before,.cv-ring::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid rgba(var(--acc-rgb),.55);opacity:0}
+.cv-ring.pulse::before{animation:cvPulse 2s ease-out infinite}.cv-ring.pulse::after{animation:cvPulse 2s ease-out 1s infinite}
+@keyframes cvPulse{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.55);opacity:0}}
+.av.cv-av{width:132px;height:132px;font-size:46px;box-shadow:0 0 0 4px var(--bg)}
+.callview h2{margin:0;font-size:28px;font-weight:700;text-align:center;max-width:86vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cv-state{font-size:16px;color:var(--text2);font-variant-numeric:tabular-nums;min-height:22px}
+.cv-ctrls{display:flex;gap:26px;justify-content:center;align-items:flex-start}
+.cv-ctrls.in{gap:80px}
+.cv-b{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--text);font-size:13px}
+.cv-b span{width:68px;height:68px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(var(--ink-rgb),.12);border:1px solid var(--line2);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);transition:background .15s,transform .1s}
+.cv-b svg{width:28px;height:28px}
+.cv-b:active span{transform:scale(.93)}
+.cv-b.on span{background:linear-gradient(135deg,var(--gold),var(--rose));color:var(--on-acc);border-color:transparent}
+.cv-b .slash{opacity:0}.cv-b.on .slash{opacity:1}
+.cv-b.end span{background:#e0475f;border-color:transparent;color:#fff}
+.cv-b.end svg{width:32px;height:32px;fill:#fff;stroke:none}
+.cv-b.ok span{background:linear-gradient(135deg,#7fd6a4,#3fae74);border-color:transparent;color:#fff;animation:cvNudge 1.6s ease-in-out infinite}
+.cv-b.ok svg{fill:#fff;stroke:none}
+@keyframes cvNudge{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.callpill{position:fixed;left:50%;transform:translateX(-50%);top:calc(var(--sat) + 6px);z-index:55;display:flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;background:linear-gradient(135deg,#3fae74,#2c8a5a);color:#fff;font-weight:600;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+.callpill svg{width:16px;height:16px}
+.m.callmsg{padding:6px 8px 6px 6px}
+.callmsg .cm{display:flex;align-items:center;gap:10px;text-align:left;color:inherit;padding-right:70px}
+.callmsg .cmi{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(var(--ink-rgb),.1);color:var(--gold);flex:none}
+.callmsg .cmi svg{width:20px;height:20px}
+.callmsg.bad .cmi{color:#ff8c9c}
+.callmsg .cmt{display:flex;flex-direction:column}
+.callmsg .cmt b{font-size:15px;font-weight:600}
+.callmsg .cmt small{font-size:12px;color:var(--text2)}
+.callbad{color:#ff8c9c}
+.ci .prev .callbad svg,.ci .prev span svg{width:15px;height:15px;vertical-align:-2px}
+[data-theme="pearl"] .callmsg.bad .cmi,[data-theme="pearl"] .callbad,[data-theme="lilac"] .callbad{color:#d0455a}
+#callBtn svg{width:22px;height:22px}
+.m.callmsg .meta{position:absolute;right:10px;bottom:6px;float:none;margin:0;top:auto}

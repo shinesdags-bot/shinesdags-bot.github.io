@@ -18,6 +18,9 @@ const ICON = {
   pause: '<svg viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>',
   cam: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="3"/><circle cx="12" cy="12.5" r="3.5"/></svg>',
   mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
+  phone: '<svg viewBox="0 0 24 24"><path d="M6.6 3.5h2.6l1.5 4.2-2 1.4a11.5 11.5 0 0 0 6.2 6.2l1.4-2 4.2 1.5v2.6a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2z"/></svg>',
+  phoneIn: '<svg viewBox="0 0 24 24"><path d="M6.6 3.5h2.6l1.5 4.2-2 1.4a11.5 11.5 0 0 0 6.2 6.2l1.4-2 4.2 1.5v2.6a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2z"/><path d="M20.5 3.5l-5 5M15.5 4.5v4h4"/></svg>',
+  phoneOut: '<svg viewBox="0 0 24 24"><path d="M6.6 3.5h2.6l1.5 4.2-2 1.4a11.5 11.5 0 0 0 6.2 6.2l1.4-2 4.2 1.5v2.6a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2z"/><path d="M15.5 8.5l5-5M16.5 3.5h4v4"/></svg>',
   check: '<svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:#3b1230;stroke-width:3"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'
 };
 const NAME_COLORS = ['#f0b9a0', '#e79bb4', '#d7b4f0', '#9fd4c4', '#f3d38a', '#a9c6f5', '#f5a3a3', '#c8e29a'];
@@ -168,9 +171,11 @@ async function start() {
     touch();
     show('list'); syncPush(false); loadStatuses().catch(() => {});
     const want = location.hash.match(/^#c=([0-9a-f-]{36})/); if (want && S.chats.has(want[1])) openChat(want[1], true);
+    const wc = location.hash.match(/^#call=([0-9a-f-]{36})/); if (wc) history.replaceState(null, '', location.pathname + location.search);
+    checkIncoming(wc && wc[1]);
   } catch (e) { console.error(e); toast(errMsg(e)); show('list'); }
 }
-function stop() { try { S.ch && sb.removeChannel(S.ch); S.pres && sb.removeChannel(S.pres); S.typ && sb.removeChannel(S.typ); } catch {} S.ch = S.pres = S.typ = null; S.chats.clear(); S.msgs.clear(); S.full.clear(); S.profiles.clear(); S.open = null; S.online.clear(); S.caps.clear(); S.st?.clear(); }
+function stop() { try { if (CALL) endCall('hangup'); } catch {} try { S.ch && sb.removeChannel(S.ch); S.pres && sb.removeChannel(S.pres); S.typ && sb.removeChannel(S.typ); } catch {} S.ch = S.pres = S.typ = null; S.chats.clear(); S.msgs.clear(); S.full.clear(); S.profiles.clear(); S.open = null; S.online.clear(); S.caps.clear(); S.st?.clear(); }
 
 /* ---------- data ---------- */
 async function loadChats() {
@@ -230,6 +235,7 @@ function previewText(m, c) {
   const tk = m.sender_id === S.me.id && !c.is_group ? tickHTML(m) : '';
   if (m.kind === 'capsule') { const u = new Date(m.unlock_at); return tk + esc(who) + (u <= Date.now() ? '🪙 Capsule opened' : '🪙 Capsule · opens ' + esc(whenLabel(u))); }
   if (m.deleted_at) return esc(who) + '🚫 ' + (m.sender_id === S.me.id ? 'You deleted this message' : 'This message was deleted');
+  if (m.kind === 'call') { const ci = callInfo(m); return `<span class="${ci.bad ? 'callbad' : ''}">${ICON.phone} ${esc(ci.label)}</span>`; }
   if (m.kind === 'image') return tk + esc(who) + ICON.cam + ' Photo';
   if (m.kind === 'voice') return tk + esc(who) + ICON.mic + ' Voice note ' + fmtDur(m.duration_ms);
   return tk + esc(who + (m.body || ''));
@@ -273,6 +279,7 @@ function renderHeader() {
   const c = S.chats.get(S.open); if (!c) return;
   avatarHTML($('peerAv'), { chat: c, cls: 'sm' });
   $('peerName').textContent = chatTitle(c);
+  $('callBtn').hidden = !!c.is_group;
   const st = $('peerStatus'); const typing = typingText(c.id);
   if (typing) { st.textContent = typing; st.className = 'typing'; }
   else if (c.is_group) { st.className = ''; st.textContent = [...c.members.keys()].map(u => u === S.me.id ? 'You' : nameOf(u)).join(', '); }
@@ -305,6 +312,7 @@ function msgNode(m, prev) {
   if (m.status_quote) who += `<div class="quote stq"><b>${mine ? 'You replied to their status' : 'Replied to your status'}</b><span>${esc(m.status_quote)}</span></div>`;
   const meta = `<span class="meta">${hm(d)}${mine ? tickHTML(m) : ''}</span>`;
   if (m.kind === 'capsule') { renderCapsule(el, m, who, meta); frag.appendChild(el); return frag; }
+  if (m.kind === 'call') { renderCallMsg(el, m, d); frag.appendChild(el); return frag; }
   fillContent(el, m, who, meta);
   frag.appendChild(el); return frag;
 }
@@ -626,6 +634,7 @@ function subscribe() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'nc_members' }, p => onMember(p))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'nc_statuses' }, p => onStatusChange(p))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'nc_status_views' }, p => onStatusChange(p))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'nc_calls' }, p => onCallRow(p.new))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'nc_chats' }, p => { const c = S.chats.get(p.new.id); if (c) { Object.assign(c, { title: p.new.title, avatar_path: p.new.avatar_path }); renderList(); if (S.open === c.id) renderHeader(); } })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'nc_profiles' }, p => { if (S.profiles.has(p.new.id)) { S.profiles.set(p.new.id, { ...S.profiles.get(p.new.id), ...p.new }); renderList(); if (S.open) renderHeader(); } })
     .subscribe(st => { if (st === 'SUBSCRIBED' && S.resync) { S.resync = false; resync(); } if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') S.resync = true; });
@@ -661,7 +670,7 @@ async function onMember(p) {
   refreshTicks(c.id); renderList(); if (S.open === c.id) renderHeader();
 }
 async function resync() {
-  await loadChats(); sb.rpc('nc_mark_delivered');
+  await loadChats(); sb.rpc('nc_mark_delivered'); checkIncoming();
   if (S.open) { S.msgs.delete(S.open); S.full.delete(S.open); await loadMessages(S.open); renderMessages(true); markRead(); }
 }
 function ping() { try { navigator.vibrate?.(30); } catch {} }
@@ -807,6 +816,7 @@ function plainPreview(m) {
   if (!m) return 'Earlier message';
   if (m.deleted_at) return 'Deleted message';
   if (m.kind === 'capsule') return '🪙 Coin Capsule';
+  if (m.kind === 'call') return '📞 ' + callInfo(m).label;
   if (m.kind === 'image') return '📷 Photo';
   if (m.kind === 'voice') return '🎤 Voice note ' + fmtDur(m.duration_ms);
   return (m.body || '').slice(0, 90);
@@ -839,7 +849,7 @@ function onMsgUpdate(m) {
 let press = null;
 function actFor(id) { return findMsg(id, S.open); }
 function openActions(m, el) {
-  if (!m || m.deleted_at || m.kind === 'system' || S.pending.get(m.id) === 'sending') return;
+  if (!m || m.deleted_at || m.kind === 'system' || m.kind === 'call' || S.pending.get(m.id) === 'sending') return;
   navigator.vibrate?.(12);
   S.act = m; el.classList.add('held'); setTimeout(() => el.classList.remove('held'), 350);
   const mine = m.sender_id === S.me.id;
@@ -862,7 +872,7 @@ mi.addEventListener('pointermove', e => {
 function endPress() {
   if (!press) return; clearTimeout(press.t); const { el, dx } = press; press = null;
   el.style.transition = ''; el.style.transform = ''; el.classList.remove('swipe');
-  if (dx > 60) { const m = actFor(el.dataset.id); if (m && !m.deleted_at && m.kind !== 'system') { navigator.vibrate?.(8); setReply(m); } }
+  if (dx > 60) { const m = actFor(el.dataset.id); if (m && !m.deleted_at && m.kind !== 'system' && m.kind !== 'call') { navigator.vibrate?.(8); setReply(m); } }
 }
 mi.addEventListener('pointerup', endPress); mi.addEventListener('pointercancel', endPress);
 $('msgs').addEventListener('scroll', () => { if (press) { clearTimeout(press.t); press = null; } }, { passive: true });
@@ -894,7 +904,7 @@ async function clearNotifs(chat) {
   try { navigator.clearAppBadge?.(); const r = await navigator.serviceWorker?.getRegistration(); if (r) (await r.getNotifications(chat ? { tag: 'nc-' + chat } : {})).forEach(n => n.close()); } catch {}
 }
 document.addEventListener('visibilitychange', () => { tellSW(); if (!document.hidden) clearNotifs(S.open); });
-navigator.serviceWorker?.addEventListener('message', e => { const id = e.data?.openChat; if (id && S.chats.has(id) && S.open !== id) openChat(id); });
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.openCall) { checkIncoming(e.data.openCall); return; } const id = e.data?.openChat; if (id && S.chats.has(id) && S.open !== id) openChat(id); });
 function pushState() {
   if (!pushOK()) return isIOS && !standalone ? 'install' : 'unsupported';
   return Notification.permission; // default | granted | denied
@@ -1166,4 +1176,203 @@ window.NC.setSeal = setSeal; window.NC.S = S;
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
 setTimeout(() => { if ($('splash').classList.contains('show') && !S.me) { sb.auth.getSession().then(({ data }) => { if (!data.session) show('auth'); }); } }, 2500);
 syncComposer();
+
+/* ---------- voice calls (v1.6): WebRTC, signalling via nc_calls + Realtime, TURN via nc-turn ---------- */
+var CALL = null;
+const ICE_FALLBACK = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+let iceCache = null;
+async function iceServers() {
+  if (iceCache && Date.now() - iceCache.at < 3600e3) return iceCache.list;
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    const r = await fetch(SB_URL + '/functions/v1/nc-turn', { method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token, apikey: SB_KEY, 'Content-Type': 'application/json' }, body: '{}' });
+    const j = await r.json(); if (!r.ok || !j.iceServers?.length) throw 0;
+    iceCache = { at: Date.now(), list: j.iceServers, relay: j.relay }; return j.iceServers;
+  } catch { return ICE_FALLBACK; }
+}
+function callInfo(m) {
+  let j = {}; try { j = JSON.parse(m.body || '{}'); } catch {}
+  const mine = m.sender_id === S.me?.id, st = j.status, dur = j.dur || 0;
+  let label, bad = false;
+  if (st === 'ended') label = (mine ? 'Outgoing call' : 'Incoming call') + (dur ? ' · ' + fmtDur(dur * 1000) : '');
+  else if (st === 'declined') label = mine ? 'Call declined' : 'Declined call';
+  else if (st === 'failed') { label = 'Call failed'; bad = true; }
+  else if (st === 'busy') { label = mine ? 'Busy, on another call' : 'Missed voice call'; bad = !mine; }
+  else if (mine) label = st === 'cancelled' ? 'Cancelled call' : 'No answer';
+  else { label = 'Missed voice call'; bad = true; }
+  return { label, bad, mine, status: st, dur };
+}
+function renderCallMsg(el, m, d) {
+  const ci = callInfo(m);
+  el.className = `m ${ci.mine ? 'me' : 'them'} gap callmsg${ci.bad ? ' bad' : ''}`;
+  el.innerHTML = `<button class="cm" aria-label="Call back"><span class="cmi">${ci.mine ? ICON.phoneOut : ICON.phoneIn}</span><span class="cmt"><b>${esc(ci.label)}</b><small>Tap to call back</small></span></button><span class="meta">${hm(d)}</span>`;
+  el.querySelector('.cm').onclick = () => startCall(m.chat_id);
+}
+
+/* tones (Web Audio, no files) */
+let actx = null;
+function audioCtx() { if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } } if (actx.state === 'suspended') actx.resume().catch(() => {}); return actx; }
+document.addEventListener('pointerdown', () => { audioCtx(); }, { once: true, capture: true });
+function beep(freqs, t, len, vol = 0.12) {
+  const c = audioCtx(); if (!c) return;
+  for (const f of freqs) { const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.03); g.gain.setValueAtTime(vol, t + len - 0.06); g.gain.linearRampToValueAtTime(0, t + len); o.connect(g).connect(c.destination); o.start(t); o.stop(t + len + 0.02); }
+}
+let toneT = null;
+function stopTone() { clearInterval(toneT); toneT = null; try { navigator.vibrate?.(0); } catch {} }
+function playTone(kind) {
+  stopTone(); const c = audioCtx();
+  const once = () => {
+    const t = (c && c.currentTime) || 0;
+    if (kind === 'ringback') beep([400, 450], t, 1.0, 0.07);
+    else if (kind === 'ring') { [[659, 0], [784, 0.18], [988, 0.36], [784, 0.9], [988, 1.08], [1319, 1.26]].forEach(([f, o]) => beep([f], t + o, 0.32, 0.12)); try { navigator.vibrate?.([400, 200, 400]); } catch {} }
+    else if (kind === 'end') beep([480, 620], t, 0.25, 0.08);
+  };
+  if (!c && kind !== 'ring') return;
+  once(); if (kind === 'end') return;
+  toneT = setInterval(once, kind === 'ringback' ? 4000 : 2600);
+}
+
+/* UI */
+function cvShow(peer, mode) {
+  const v = $('callView'); v.hidden = false; v.classList.remove('min'); $('callPill').hidden = true;
+  avatarHTML($('cvAv'), { uid: peer, cls: 'cv-av' }); $('cvName').textContent = nameOf(peer);
+  const p = S.profiles.get(peer); $('cvBg').style.backgroundImage = '';
+  if (p?.avatar_path) signed(p.avatar_path).then(u => { if (u) $('cvBg').style.backgroundImage = `url("${u}")`; });
+  $('cvIn').hidden = mode !== 'incoming'; $('cvCtrls').hidden = mode === 'incoming';
+  $('cvRing').classList.toggle('pulse', mode !== 'active');
+  cvButtons();
+}
+function cvState(t) { $('cvState').textContent = t; if (CALL) $('callPillT').textContent = t; }
+function cvButtons() { $('cvMute').classList.toggle('on', !!CALL?.muted); $('cvSpk').classList.toggle('on', !!CALL?.speaker); }
+function cvHide() { $('callView').hidden = true; $('callPill').hidden = true; $('cvAudio').srcObject = null; }
+let durT = null;
+function startTimer() { clearInterval(durT); CALL.t0 = Date.now(); $('cvRing').classList.remove('pulse'); const f = () => { if (CALL?.t0) cvState(fmtDur(Date.now() - CALL.t0)); }; f(); durT = setInterval(f, 1000); }
+
+async function getMic() {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Calls need microphone access, which this browser does not offer.');
+  try { return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }); }
+  catch (e) { throw new Error(e?.name === 'NotAllowedError' ? 'Allow the microphone for Neska Chats to make calls.' : "Couldn't open the microphone."); }
+}
+function waitIce(pc, ms = 2500) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise(res => { const t = setTimeout(res, ms); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } }); });
+}
+async function makePC() {
+  const pc = new RTCPeerConnection({ iceServers: await iceServers(), iceCandidatePoolSize: 2 });
+  pc.ontrack = e => { const a = $('cvAudio'); a.srcObject = e.streams[0] || new MediaStream([e.track]); a.play?.().catch(() => {}); };
+  pc.onconnectionstatechange = () => {
+    if (!CALL || CALL.pc !== pc) return; const s = pc.connectionState;
+    if (s === 'connected') { clearTimeout(CALL.dropT); CALL.dropT = null; if (!CALL.t0) { stopTone(); startTimer(); } else cvState(fmtDur(Date.now() - CALL.t0)); }
+    else if (s === 'disconnected') { cvState('Reconnecting…'); clearTimeout(CALL.dropT); CALL.dropT = setTimeout(() => { if (CALL?.pc === pc && pc.connectionState !== 'connected') endCall('failed'); }, 12000); }
+    else if (s === 'failed') endCall(CALL.t0 ? 'hangup' : 'failed');
+  };
+  return pc;
+}
+function setRoute() {
+  const a = $('cvAudio');
+  try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch {}
+  if (a.setSinkId && navigator.mediaDevices?.enumerateDevices) navigator.mediaDevices.enumerateDevices().then(ds => {
+    const outs = ds.filter(d => d.kind === 'audiooutput'); if (!outs.length) return;
+    const spk = outs.find(d => /speaker/i.test(d.label)), ear = outs.find(d => /earpiece|receiver|handset/i.test(d.label));
+    const pick = CALL?.speaker ? spk : ear; if (pick) a.setSinkId(pick.deviceId).catch(() => {});
+  }).catch(() => {});
+}
+
+async function startCall(chatId) {
+  const c = S.chats.get(chatId); if (!c || c.is_group) return;
+  if (CALL) { if (CALL.chatId === chatId) { $('callView').hidden = false; $('callPill').hidden = true; } else toast("You're already on a call"); return; }
+  const peer = otherOf(c); if (peer === S.me.id) return;
+  if (!window.RTCPeerConnection) { toast("This browser can't make calls"); return; }
+  CALL = { id: uuid(), chatId, peer, role: 'caller', muted: false, speaker: false, status: 'starting' };
+  const me = CALL; audioCtx();
+  cvShow(peer, 'outgoing'); cvState('Calling…');
+  try {
+    me.stream = await getMic(); if (CALL !== me) { me.stream.getTracks().forEach(t => t.stop()); return; }
+    me.pc = await makePC(); me.stream.getTracks().forEach(t => me.pc.addTrack(t, me.stream));
+    await me.pc.setLocalDescription(await me.pc.createOffer({ offerToReceiveAudio: true }));
+    await waitIce(me.pc); if (CALL !== me) return;
+    const { data, error } = await sb.rpc('nc_start_call', { p_id: me.id, p_chat: chatId, p_offer: JSON.stringify(me.pc.localDescription) });
+    if (error) throw error;
+    if (CALL !== me) { sb.rpc('nc_end_call', { p_id: me.id, p_reason: 'cancel' }); return; }
+    if (data.status === 'busy') { cvState('On another call'); playTone('end'); setTimeout(() => cleanup(me), 2200); return; }
+    me.status = 'ringing'; cvState(S.online.has(peer) ? 'Ringing…' : 'Calling…'); playTone('ringback'); setRoute();
+    me.noAns = setTimeout(() => { if (CALL === me && me.status === 'ringing') endCall('missed', 'No answer'); }, 45000);
+  } catch (e) { toast(errMsg(e)); cvState('Call failed'); if (me.status === 'ringing') sb.rpc('nc_end_call', { p_id: me.id, p_reason: 'failed' }); setTimeout(() => cleanup(me), 1500); }
+}
+$('callBtn').onclick = () => S.open && startCall(S.open);
+
+async function onCallRow(r) {
+  if (!r || !S.me) return;
+  if (CALL && r.id === CALL.id) {
+    if (r.status === 'active' && CALL.role === 'caller' && CALL.status === 'ringing' && r.answer) {
+      CALL.status = 'active'; clearTimeout(CALL.noAns); stopTone(); cvState('Connecting…');
+      try { await CALL.pc.setRemoteDescription(JSON.parse(r.answer)); } catch (e) { console.error(e); endCall('failed'); }
+    } else if (r.status === 'active' && CALL.role === 'callee' && CALL.status === 'ringing') {
+      remoteEnded('Answered on another device');
+    } else if (!['ringing', 'active'].includes(r.status)) {
+      const txt = { declined: CALL.role === 'caller' ? 'Declined' : 'Call ended', missed: 'No answer', cancelled: 'Call ended', failed: 'Call failed', busy: 'On another call' }[r.status] || 'Call ended';
+      remoteEnded(txt);
+    }
+    return;
+  }
+  if (r.callee === S.me.id && r.status === 'ringing') ringIn(r);
+}
+async function checkIncoming(id) {
+  if (!S.me || CALL) return;
+  let q = sb.from('nc_calls').select('*').eq('callee', S.me.id).eq('status', 'ringing').gt('created_at', new Date(Date.now() - 55e3).toISOString()).order('created_at', { ascending: false }).limit(1);
+  if (id) q = sb.from('nc_calls').select('*').eq('id', id);
+  const { data } = await q; const r = data?.[0];
+  if (r && r.status === 'ringing' && r.callee === S.me.id) ringIn(r);
+  else if (id && r && r.chat_id && S.chats.has(r.chat_id)) { openChat(r.chat_id); }
+}
+async function ringIn(r) {
+  if (CALL) return; // server marks busy before inserting, so this is rare
+  if (Date.now() - new Date(r.created_at).getTime() > 55e3) return;
+  if (!S.chats.has(r.chat_id)) await loadChats();
+  if (!S.profiles.has(r.caller)) await loadProfiles([r.caller]);
+  CALL = { id: r.id, chatId: r.chat_id, peer: r.caller, role: 'callee', offer: r.offer, muted: false, speaker: false, status: 'ringing' };
+  cvShow(r.caller, 'incoming'); cvState('Incoming voice call'); playTone('ring');
+  closeCallNotif(r.id);
+  const me = CALL; me.noAns = setTimeout(() => { if (CALL === me && me.status === 'ringing') remoteEnded('Missed call'); }, Math.max(5e3, 60e3 - (Date.now() - new Date(r.created_at).getTime())));
+}
+async function closeCallNotif(id) { try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) (await reg.getNotifications({ tag: 'call-' + id })).forEach(n => n.close()); } catch {} }
+$('cvAccept').onclick = async () => {
+  const me = CALL; if (!me || me.role !== 'callee' || me.status !== 'ringing') return;
+  me.status = 'answering'; stopTone(); audioCtx(); clearTimeout(me.noAns);
+  $('cvIn').hidden = true; $('cvCtrls').hidden = false; cvState('Connecting…');
+  try {
+    me.stream = await getMic(); if (CALL !== me) { me.stream.getTracks().forEach(t => t.stop()); return; }
+    me.pc = await makePC(); me.stream.getTracks().forEach(t => me.pc.addTrack(t, me.stream));
+    await me.pc.setRemoteDescription(JSON.parse(me.offer));
+    await me.pc.setLocalDescription(await me.pc.createAnswer());
+    await waitIce(me.pc); if (CALL !== me) return;
+    const { error } = await sb.rpc('nc_answer_call', { p_id: me.id, p_answer: JSON.stringify(me.pc.localDescription) });
+    if (error) throw error;
+    me.status = 'active'; setRoute();
+  } catch (e) { toast(errMsg(e)); endCall('failed'); }
+};
+$('cvDecline').onclick = () => endCall('decline');
+$('cvEnd').onclick = () => endCall(CALL?.role === 'caller' && CALL?.status !== 'active' ? 'cancel' : 'hangup');
+$('cvMute').onclick = () => { if (!CALL) return; CALL.muted = !CALL.muted; CALL.stream?.getAudioTracks().forEach(t => t.enabled = !CALL.muted); cvButtons(); };
+$('cvSpk').onclick = () => { if (!CALL) return; CALL.speaker = !CALL.speaker; setRoute(); cvButtons(); };
+$('callPill').onclick = () => { if (CALL) { $('callView').hidden = false; $('callPill').hidden = true; } };
+
+async function endCall(reason, label) {
+  const me = CALL; if (!me) return;
+  const txt = label || (reason === 'decline' ? 'Declined' : reason === 'failed' ? 'Call failed' : 'Call ended');
+  cvState(txt); playTone('end');
+  if (me.status !== 'starting') sb.rpc('nc_end_call', { p_id: me.id, p_reason: reason }).then(() => {});
+  cleanup(me, 1100);
+}
+function remoteEnded(txt) { const me = CALL; if (!me) return; cvState(txt); playTone('end'); cleanup(me, 1300); }
+function cleanup(me, delay = 0) {
+  if (CALL !== me) return;
+  CALL = null; clearTimeout(me.noAns); clearTimeout(me.dropT); clearInterval(durT); stopTone();
+  try { me.pc?.close(); } catch {} me.stream?.getTracks().forEach(t => t.stop());
+  $('cvIn').hidden = true; $('cvCtrls').hidden = true;
+  setTimeout(() => { if (!CALL) cvHide(); }, delay);
+  closeCallNotif(me.id);
+}
+window.addEventListener('pagehide', e => { if (!e.persisted && CALL && CALL.status !== 'starting' && !(CALL.role === 'callee' && CALL.status === 'ringing')) sb.rpc('nc_end_call', { p_id: CALL.id, p_reason: 'hangup' }); });
+Object.defineProperty(window.NC, 'call', { get: () => CALL });
 })();
